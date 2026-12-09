@@ -73,6 +73,34 @@ export async function cancelAppointment(id) {
   window.dispatchEvent(new CustomEvent("medbook:reload"));
 }
 
+/* Nút thao tác theo trạng thái slot. Slot đang tạm giữ (CT-09, AC-03.4) chỉ có thể
+   hủy vì bác sĩ bận: lượt chờ của bệnh nhân được hoàn trả với ưu tiên cao. */
+const SLOT_ACTIONS = {
+  available: { next: "booked", label: "Chặn giờ", className: "btn--quiet" },
+  booked: { next: "available", label: "Mở lại", className: "btn--quiet" },
+  unavailable: { next: "available", label: "Mở lại", className: "btn--quiet" },
+  reserved: { next: "unavailable", label: "Hủy slot (bác sĩ bận)", className: "btn--danger" },
+};
+
+const SLOT_TOASTS = {
+  available: "Đã mở lại khung giờ",
+  booked: "Đã chặn khung giờ",
+  unavailable: "Đã hủy slot, lượt chờ của bệnh nhân được hoàn trả với ưu tiên cao",
+};
+
+function slotAction(slot) {
+  const action = SLOT_ACTIONS[slot.status] || SLOT_ACTIONS.booked;
+  return `
+    <button
+      class="btn ${action.className} btn--sm"
+      data-toggle-slot="${escapeHtml(slot.id)}"
+      data-status="${action.next}"
+    >
+      ${action.label}
+    </button>
+  `;
+}
+
 export async function loadManageSlots() {
   if (state.user.role !== "staff") return;
 
@@ -95,13 +123,7 @@ export async function loadManageSlots() {
         </span>
         <span class="rail-actions">
           ${slotChip(slot.status)}
-          <button
-            class="btn btn--quiet btn--sm"
-            data-toggle-slot="${escapeHtml(slot.id)}"
-            data-status="${slot.status === "available" ? "booked" : "available"}"
-          >
-            ${slot.status === "available" ? "Chặn giờ" : "Mở lại"}
-          </button>
+          ${slotAction(slot)}
         </span>
       `,
     }),
@@ -128,7 +150,12 @@ export async function createSlot(event) {
 }
 
 export async function updateSlot(id, changes) {
-  await api(`/api/slots/${id}`, { method: "PUT", body: JSON.stringify(changes) });
-  toast(changes.status === "available" ? "Đã mở lại khung giờ" : "Đã chặn khung giờ");
+  const updated = await api(`/api/slots/${id}`, { method: "PUT", body: JSON.stringify(changes) });
+  // CT-06: mở lại slot có thể được ghép ngay cho người trong danh sách chờ.
+  toast(
+    updated && updated.status === "reserved"
+      ? "Đã mở lại, slot được tạm giữ cho bệnh nhân trong danh sách chờ"
+      : SLOT_TOASTS[changes.status] || "Đã cập nhật khung giờ",
+  );
   await loadManageSlots();
 }

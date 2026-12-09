@@ -72,9 +72,26 @@ Thứ tự đề xuất: CT-01 → (CT-02, CT-03, CT-04, CT-10 song song) → CT
 - [x] T019 [US3] CT-10: `GET /api/waiting-list` (staff) — lọc `specializationId`, `status` (mặc định lượt đang hoạt động), sắp theo BR-WL-03: `urgent` trước, rồi FIFO `created_at`
 - [x] T020 Test theo AC cho T014–T019; chạy `npm test`, `npm run lint`
 
-## Phase 5+: Các task sau (ngoài phạm vi bảng US-01)
+## Phase 5: Ghép nối slot trống và phản hồi đề xuất (CT-05 → CT-09)
 
-- CT-05 … CT-09, CT-11 theo bảng trên (AC-02.x, AC-03.x); sẽ được tách thành T0xx khi được chọn.
+**Goal**: Đủ AC-02.1 → AC-02.4 và AC-03.1 → AC-03.5 của `specification/week2/activity1/AcceptanceCriteria.md`; BR-WL-03, 04, 05, 06, 08.
+
+**Independent Test**: `tests/matching.test.js`
+
+- [x] T021 CT-05: `slots.status` thêm `reserved`, `unavailable` (đổi CHECK constraint idempotent); staff được đặt `unavailable`, không được tự đặt `reserved`; slot `reserved`/`unavailable` không hiện ở danh sách công khai và không đặt trực tiếp được
+- [x] T022 CT-05: partial unique index `uq_waiting_reserved_slot (reserved_slot_id) where status = 'notified'` — một slot chỉ được đề xuất cho đúng một lượt chờ (lớp phòng thủ cuối, constitution V)
+- [x] T023 CT-06: `src/domain/slotMatching.js` — `matchSlot(client, slotId)` chạy trong transaction của nơi gọi: khóa slot `FOR UPDATE`; chỉ ghép slot `available` trong tương lai; chọn ứng viên `status = waiting` cùng chuyên khoa, `any_doctor` hoặc đúng bác sĩ; bỏ qua ứng viên trùng giờ với lịch `booked`/`confirmed` hoặc đề xuất đang mở (BR-WL-04, `SCHEDULE_CONFLICT`); thứ tự `urgent` → `created_at ASC` → khớp đích danh bác sĩ (BR-WL-03); khóa ứng viên `FOR UPDATE SKIP LOCKED`; slot → `reserved`, lượt chờ → `notified`, `expires_at = now() + 15 phút` (BR-WL-05, Q1). Không có ứng viên thì slot giữ `available` (AC-02.4)
+- [x] T024 CT-06: gọi `matchSlot` mỗi khi slot trở thành trống: hủy lịch hẹn, staff mở lại slot, staff tạo slot mới, từ chối, quá hạn, hủy lượt đang `notified`
+- [x] T025 CT-07: `POST /api/waiting-list/:id/accept` (AC-03.1, AC-03.5) — khóa lượt chờ và slot `FOR UPDATE`; còn hạn và slot vẫn `reserved` thì tạo `appointments` (`booked`), slot → `booked`, lượt chờ → `accepted`; ngược lại 409 `OFFER_NOT_AVAILABLE` "Đề xuất đã hết hạn hoặc không còn khả dụng"
+- [x] T026 CT-07: `POST /api/waiting-list/:id/decline` (AC-03.2) — lượt chờ → `declined`, slot → `available`, ghép ngay cho người kế tiếp
+- [x] T027 CT-08: `waitingListService.expireOverdueOffers()` + `src/workers/timeoutSweeper.js` chạy mỗi 60 giây khi khởi động server (AC-03.3, BR-WL-06); trạng thái nằm trong DB nên restart không mất đếm ngược (R-04)
+- [x] T028 CT-09: staff đổi slot `reserved` sang `unavailable` (hoặc chặn `booked`) → hủy đề xuất, lượt chờ về `waiting` với `priority = urgent`, xóa `reserved_slot_id`, `notified_at`, `expires_at` (AC-03.4, BR-WL-08); mở lại slot `reserved` thành `available` bị chặn 409
+- [x] T029 CT-11 (phần tối thiểu): giao diện bệnh nhân hiện đề xuất kèm đếm ngược và nút Chấp nhận / Từ chối; giao diện staff hiện trạng thái `reserved`/`unavailable` và nút "Hủy slot (bác sĩ bận)"
+- [x] T030 Test theo AC cho T021–T028 (gồm test đồng thời chấp nhận đề xuất); chạy `npm test`, `npm run lint`
+
+## Phase 6+: Ngoài phạm vi
+
+- US-12 – US-14 (Web Push, SMS/Zalo, đặt cọc) bị loại theo PrioritizedBacklog.
 
 ## Dependencies
 

@@ -53,8 +53,9 @@ export async function loadDoctors() {
                 Xem giờ
               </button>
               <button class="btn btn--ghost btn--sm" data-wait-doctor="${escapeHtml(doctor.id)}"
-                data-wait-specialization="${escapeHtml(doctor.specializationId)}">
-                Chờ bác sĩ này
+                data-wait-specialization="${escapeHtml(doctor.specializationId)}"
+                title="Đăng ký danh sách chờ, chỉ khám đúng bác sĩ này">
+                Chờ
               </button>
             </article>
           `;

@@ -69,9 +69,11 @@ export function monogram(name) {
    mang nghĩa khác nhau, nên tách hai hàm để nhãn không bị lẫn. */
 
 export function slotChip(status) {
-  return status === "available"
-    ? '<span class="chip chip--open">Còn trống</span>'
-    : '<span class="chip chip--busy">Đã đặt</span>';
+  if (status === "available") return '<span class="chip chip--open">Còn trống</span>';
+  // CT-05: tạm giữ cho người trong danh sách chờ / bác sĩ bận.
+  if (status === "reserved") return '<span class="chip chip--pending">Đang tạm giữ</span>';
+  if (status === "unavailable") return '<span class="chip chip--off">Bác sĩ bận</span>';
+  return '<span class="chip chip--busy">Đã đặt</span>';
 }
 
 export function appointmentChip(status) {

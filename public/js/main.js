@@ -124,6 +124,27 @@ function guard(handler) {
   };
 }
 
+/* Nút "Tải lại": khóa nút trong lúc tải và báo kết quả, để người dùng thấy nút đã chạy
+   kể cả khi dữ liệu không đổi. */
+function reloadButton(id, handler) {
+  const button = el(id);
+  const label = button.textContent;
+  button.addEventListener("click", async (event) => {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Đang tải…";
+    try {
+      await handler(event);
+      toast("Đã tải lại");
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  });
+}
+
 function bindEvents() {
   el("quickAccount").addEventListener("change", fillLoginFromQuickAccount);
   el("loginForm").addEventListener("submit", guard((event) => login(event, loadAfterLogin)));
@@ -136,14 +157,15 @@ function bindEvents() {
     if (event.key === "Enter") guard(loadDoctors)(event);
   });
   el("slotDate").addEventListener("change", guard(() => loadSlots()));
-  el("refreshMyAppointments").addEventListener("click", guard(loadMyAppointments));
+  reloadButton("refreshMyAppointments", loadMyAppointments);
 
   el("staffDate").addEventListener("change", guard(loadAll));
   el("loadStaffAppointments").addEventListener("click", guard(loadStaffAppointments));
-  el("refreshManageSlots").addEventListener("click", guard(loadManageSlots));
+  reloadButton("refreshManageSlots", loadManageSlots);
   el("slotForm").addEventListener("submit", guard(createSlot));
 
   bindWaitingEvents(guard);
+  reloadButton("refreshMyWaiting", loadMyWaitingList);
 
   window.addEventListener("medbook:reload", guard(loadAll));
 }

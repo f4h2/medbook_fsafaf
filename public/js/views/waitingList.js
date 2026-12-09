@@ -8,6 +8,8 @@ import { empty, onClick } from "../ui.js";
      POST   /api/waiting-list      đăng ký (AC-01.1, AC-01.2, AC-01.3)
      GET    /api/waiting-list/my   lượt chờ của tôi
      DELETE /api/waiting-list/:id  hủy lượt chờ (AC-01.5)
+     POST   /api/waiting-list/:id/accept   chấp nhận đề xuất (AC-03.1, AC-03.5)
+     POST   /api/waiting-list/:id/decline  từ chối đề xuất (AC-03.2)
    ═══════════════════════════════════════════════════════════════════ */
 
 const STATUS_CHIP = {
@@ -20,6 +22,51 @@ const STATUS_CHIP = {
 };
 
 const ACTIVE = ["waiting", "notified"];
+
+let countdownTimer = null;
+
+function formatRemaining(seconds) {
+  const safe = Math.max(0, seconds);
+  const minutes = String(Math.floor(safe / 60)).padStart(2, "0");
+  const rest = String(safe % 60).padStart(2, "0");
+  return `${minutes}:${rest}`;
+}
+
+/* Đồng hồ đếm ngược 15 phút (US-03). Mốc hết hạn do máy chủ quyết định; đồng hồ chỉ
+   để hiển thị — bấm Chấp nhận sau khi hết hạn vẫn bị máy chủ trả 409 (AC-03.5). */
+function startCountdowns(list) {
+  window.clearInterval(countdownTimer);
+  const nodes = [...list.querySelectorAll("[data-deadline]")];
+  if (!nodes.length) return;
+
+  const tick = () => {
+    nodes.forEach((node) => {
+      const remaining = Math.round((Number(node.dataset.deadline) - Date.now()) / 1000);
+      node.textContent = remaining > 0 ? formatRemaining(remaining) : "Đã hết hạn";
+      node.classList.toggle("is-expired", remaining <= 0);
+    });
+  };
+  tick();
+  countdownTimer = window.setInterval(tick, 1000);
+}
+
+function offerHtml(item) {
+  const deadline = Date.now() + (item.expiresInSeconds || 0) * 1000;
+  return `
+    <div class="offer" role="status">
+      <p class="offer-title">Có slot trống dành cho bạn</p>
+      <p class="offer-meta">
+        ${escapeHtml(item.offerDoctorName)} · ${escapeHtml(item.offerDate)}
+        · ${escapeHtml(item.offerStartTime)}–${escapeHtml(item.offerEndTime)}
+      </p>
+      <p class="offer-meta">Còn lại <strong class="offer-countdown" data-deadline="${deadline}"></strong> để phản hồi</p>
+      <div class="offer-actions">
+        <button class="btn btn--primary btn--sm" data-accept-offer="${escapeHtml(item.id)}">Chấp nhận</button>
+        <button class="btn btn--quiet btn--sm" data-decline-offer="${escapeHtml(item.id)}">Từ chối</button>
+      </div>
+    </div>
+  `;
+}
 
 /** Gọi API nhưng giữ lại mã HTTP để hiển thị kết quả rõ ràng khi test. */
 async function callApi(path, options = {}) {
@@ -135,6 +182,7 @@ export async function loadMyWaitingList() {
                   ? `<button class="btn btn--danger btn--sm" data-cancel-wait="${escapeHtml(item.id)}">Hủy lượt chờ</button>`
                   : ""
               }
+              ${item.status === "notified" ? offerHtml(item) : ""}
             </article>
           `,
         )
@@ -142,6 +190,19 @@ export async function loadMyWaitingList() {
     : empty("Bạn chưa có lượt chờ nào. Dùng form bên trái để đăng ký khi chuyên khoa hết giờ trống.");
 
   onClick(list, "[data-cancel-wait]", (button) => cancelWaiting(Number(button.dataset.cancelWait)));
+  onClick(list, "[data-accept-offer]", (button) => respondOffer(Number(button.dataset.acceptOffer), "accept"));
+  onClick(list, "[data-decline-offer]", (button) => respondOffer(Number(button.dataset.declineOffer), "decline"));
+  startCountdowns(list);
+}
+
+async function respondOffer(id, action) {
+  const body = action === "accept" ? JSON.stringify({ type: "in_person" }) : "{}";
+  const result = await callApi(`/api/waiting-list/${id}/${action}`, { method: "POST", body });
+  showResult(result);
+  if (result.ok) toast(result.payload.message);
+  await loadMyWaitingList();
+  // Chấp nhận thành công thì lịch mới xuất hiện ở "Lịch của tôi".
+  if (result.ok && action === "accept") window.dispatchEvent(new Event("medbook:reload"));
 }
 
 async function cancelWaiting(id) {
@@ -156,5 +217,4 @@ export function bindWaitingEvents(guard) {
   el("waitForm").addEventListener("submit", guard(registerWaiting));
   el("waitSpecialization").addEventListener("change", guard(loadDoctorOptions));
   el("waitOnlyDoctor").addEventListener("change", syncDoctorField);
-  el("refreshMyWaiting").addEventListener("click", guard(loadMyWaitingList));
 }

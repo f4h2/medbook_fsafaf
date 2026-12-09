@@ -108,7 +108,9 @@ Bệnh nhân đăng ký vào danh sách chờ theo chuyên khoa; mặc định c
 - [CẦN XÁC NHẬN] **`doctor_id` khi `any_doctor = true`**: chú thích DDL (BP §3.2) ghi "NULL nếu any_doctor = true", trong khi BR-WL-03 bậc 3 "khớp đích danh bác sĩ" ngụ ý có thể lưu bác sĩ ưa thích. Tạm theo DDL.
 - [CẦN XÁC NHẬN] **Đánh số AC lệch US**: `AcceptanceCriteria.md` gọi Bảng 2 là "US-02 (Tự động ghép nối)" và Bảng 3 là "US-03", trong khi `UserStories.md` US-02 là "Khớp bác sĩ linh hoạt". Spec này ánh xạ theo nội dung.
 - **Lưu mã nhân viên tạo (AC-01.4)** — đã chốt khi làm CT-02: thêm cột `created_by → users(id)`; staff gửi `patientId` trong body khi đăng ký hộ. (Trước đây là [CẦN XÁC NHẬN] vì DDL của BP không có cột này.)
-- [CẦN XÁC NHẬN] **Service gọi Service**: BP cho `appointmentService` gọi `waitingListService.matchWaitingListForSlot()` — trái constitution III ("Service KHÔNG được gọi chéo Service khác").
+- **Service gọi Service** — đề xuất khi làm CT-06: BP cho `appointmentService` gọi `waitingListService.matchWaitingListForSlot()`, trái constitution III. Thay bằng module miền `src/domain/slotMatching.js` (không phải service, không mở transaction, chỉ gọi Repository, nhận `client` của transaction nơi gọi). Các service cùng dùng module này nên không có phụ thuộc vòng. [CẦN XÁC NHẬN] Architect duyệt cách tách này.
+- [CẦN XÁC NHẬN] **Slot trong quá khứ (R-01)**: chỉ ghép slot có `date + start_time` sau thời điểm hiện tại; chưa đặt ngưỡng "quá cận giờ".
+- [CẦN XÁC NHẬN] **Slot mới tạo**: staff tạo slot mới cũng được coi là "slot trống phát sinh" và kích hoạt ghép nối (BP SC-1).
 - **Endpoint staff xem danh sách** — đã chốt khi làm CT-10: dùng `GET /api/waiting-list` như IA (US-08).
 - [CẦN XÁC NHẬN] **Hủy lượt của người khác**: trả 404 thay vì 403 để không lộ sự tồn tại của lượt chờ (R-08 IDOR). Người trả lời: Security/BA.
 

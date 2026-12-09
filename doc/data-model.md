@@ -57,7 +57,7 @@ erDiagram
         date    date
         time    start_time
         time    end_time
-        varchar status "available | booked"
+        varchar status "available | booked | reserved | unavailable"
     }
 
     PATIENTS {
@@ -194,12 +194,12 @@ Bác sĩ **không có tài khoản đăng nhập** trong phiên bản này - h�
 | `date` | `date` | Không | - | | Ngày khám. Chỉ ngày, không có giờ |
 | `start_time` | `time` | Không | - | | Giờ bắt đầu. Ví dụ: `08:00` |
 | `end_time` | `time` | Không | - | | Giờ kết thúc. Ví dụ: `08:30` |
-| `status` | `varchar(20)` | Không | `'available'` | | `available` = còn trống, `booked` = đã có người/bận |
+| `status` | `varchar(20)` | Không | `'available'` | | `available` = còn trống, `booked` = đã có người/bận, `reserved` = tạm giữ cho đề xuất danh sách chờ (CT-05), `unavailable` = bác sĩ bận (CT-09) |
 
 **Ràng buộc:**
 
 ```sql
-CHECK (status IN ('available', 'booked'))
+CHECK (status IN ('available', 'booked', 'reserved', 'unavailable'))  -- mở rộng ở CT-05
 ```
 
 **Vì sao tách `date` và `time` riêng thay vì một cột `timestamp`?**
@@ -248,7 +248,9 @@ Thêm bởi coding task CT-01 (`specs/001-waitlist/`). DDL theo Architecture Blu
 | `created_by` | `integer` | Có | - | FK → `users.id` (set null) | Tài khoản tạo lượt chờ: bệnh nhân hoặc staff đăng ký hộ (CT-02, AC-01.4) |
 | `created_at`, `updated_at` | `timestamptz` | Không | `now()` | | Thời điểm tạo (FIFO) / cập nhật |
 
-**Ràng buộc:** `uq_patient_active_waiting` - partial unique index trên `(patient_id, specialization_id) WHERE status IN ('waiting', 'notified')`: mỗi bệnh nhân tối đa 1 lượt chờ hoạt động mỗi chuyên khoa (BR-WL-01). Lượt chờ được tạo ở trạng thái `waiting` và có thể chuyển sang `cancelled` (CT-04, BR-WL-07); các trạng thái khác dùng ở task ghép nối sau.
+**Ràng buộc:** `uq_patient_active_waiting` - partial unique index trên `(patient_id, specialization_id) WHERE status IN ('waiting', 'notified')`: mỗi bệnh nhân tối đa 1 lượt chờ hoạt động mỗi chuyên khoa (BR-WL-01). Vòng đời: `waiting` → `notified` (được đề xuất slot, `reserved_slot_id`, `expires_at = now() + 15 phút`) → `accepted` / `declined` / `expired`; `waiting`/`notified` → `cancelled`; `notified` → `waiting` (ưu tiên `urgent`) khi bác sĩ hủy slot (BR-WL-08). `uq_waiting_reserved_slot` (partial unique trên `reserved_slot_id WHERE status = 'notified'`): một slot chỉ đề xuất cho một lượt chờ.
+
+**`slots.status` (CT-05):** `available`, `booked`, `reserved` (tạm giữ cho đề xuất danh sách chờ), `unavailable` (bác sĩ bận).
 
 ---
 
@@ -332,6 +334,12 @@ stateDiagram-v2
 
     booked --> available : Lịch hẹn bị hủy (tự động)
     booked --> available : Nhân viên bấm "Mở lại"<br/>PUT /api/slots/:id<br/>CHỈ KHI slot không còn lịch hẹn
+
+    available --> reserved : Ghép nối danh sách chờ (CT-06)<br/>có người chờ phù hợp
+    reserved --> booked : Bệnh nhân chấp nhận đề xuất (CT-07)
+    reserved --> available : Từ chối / quá hạn / hủy lượt chờ<br/>rồi ghép tiếp cho người kế tiếp
+    reserved --> unavailable : Nhân viên hủy slot vì bác sĩ bận (CT-09)
+    unavailable --> available : Nhân viên bấm "Mở lại"
 ```
 
 **Điểm mấu chốt: slot đổi trạng thái theo HAI con đường**

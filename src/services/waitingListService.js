@@ -3,6 +3,8 @@ const waitingListRepository = require("../repositories/waitingListRepository");
 const doctorRepository = require("../repositories/doctorRepository");
 const patientRepository = require("../repositories/patientRepository");
 const slotRepository = require("../repositories/slotRepository");
+const appointmentRepository = require("../repositories/appointmentRepository");
+const { matchSlot } = require("../domain/slotMatching");
 const { toInt, required } = require("../utils/validate");
 const { httpError } = require("../errors");
 
@@ -14,6 +16,9 @@ const ACTIVE_STATUSES = ["waiting", "notified"];
 
 const REGISTER_SUCCESS_MESSAGE = "Đã đăng ký danh sách chờ thành công";
 const CANCEL_SUCCESS_MESSAGE = "Đã hủy lượt chờ thành công";
+const ACCEPT_SUCCESS_MESSAGE = "Đặt lịch thành công từ đề xuất danh sách chờ";
+const DECLINE_SUCCESS_MESSAGE = "Đã từ chối đề xuất, slot được chuyển cho người kế tiếp";
+const OFFER_NOT_AVAILABLE_MESSAGE = "Đề xuất đã hết hạn hoặc không còn khả dụng";
 
 function isActiveWaitingDuplicate(error) {
   return error && error.code === PG_UNIQUE_VIOLATION && error.constraint === ACTIVE_WAITING_UNIQUE_INDEX;
@@ -144,7 +149,8 @@ async function cancelWaitingList(user, id) {
 
     await waitingListRepository.updateStatus(client, entryId, "cancelled");
     if (entry.status === "notified" && entry.reserved_slot_id) {
-      await slotRepository.releaseReserved(client, entry.reserved_slot_id);
+      // BR-WL-07: trả slot về available ngay và ghép cho người kế tiếp.
+      await releaseAndRematch(client, entry.reserved_slot_id);
     }
     await client.query("commit");
   } catch (error) {
@@ -158,7 +164,109 @@ async function cancelWaitingList(user, id) {
   return { entry: updated, message: CANCEL_SUCCESS_MESSAGE };
 }
 
+// Giải phóng slot đang tạm giữ rồi ghép ngay cho người kế tiếp (BR-WL-06, BR-WL-07).
+async function releaseAndRematch(client, slotId) {
+  await slotRepository.findForUpdate(client, slotId);
+  await slotRepository.releaseReserved(client, slotId);
+  await matchSlot(client, slotId);
+}
+
+async function withTransaction(work) {
+  const client = await getClient();
+  try {
+    await client.query("begin");
+    const result = await work(client);
+    await client.query("commit");
+    return result;
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+// Khóa lượt chờ của chính bệnh nhân đang gọi; lượt của người khác coi như không tồn tại (R-08).
+async function lockOwnEntry(client, user, id) {
+  const entry = await waitingListRepository.findForUpdate(client, id);
+  if (!entry || entry.patient_id !== user.patientId) {
+    throw httpError(404, "Không tìm thấy lượt chờ");
+  }
+  return entry;
+}
+
+function offerNotAvailable() {
+  return httpError(409, OFFER_NOT_AVAILABLE_MESSAGE, "OFFER_NOT_AVAILABLE");
+}
+
+// CT-07: AC-03.1, AC-03.5 — chấp nhận đề xuất.
+async function acceptOffer(user, id, { type } = {}) {
+  const entryId = parsePositiveId(id, "id");
+  const normalizedType = type === "online" ? "online" : "in_person";
+
+  const appointmentId = await withTransaction(async (client) => {
+    const entry = await lockOwnEntry(client, user, entryId);
+    if (entry.status !== "notified" || !entry.offer_valid || !entry.reserved_slot_id) {
+      throw offerNotAvailable();
+    }
+
+    // AC-03.5: khóa slot rồi kiểm tra lại; slot đã bị thu hồi/đổi trạng thái thì từ chối.
+    const slot = await slotRepository.findForUpdate(client, entry.reserved_slot_id);
+    if (!slot || slot.status !== "reserved") throw offerNotAvailable();
+
+    const appointment = await appointmentRepository.create(client, {
+      patientId: entry.patient_id,
+      slotId: slot.id,
+      type: normalizedType,
+    });
+    await slotRepository.updateStatus(client, slot.id, "booked");
+    await waitingListRepository.updateStatus(client, entryId, "accepted");
+    return appointment.id;
+  });
+
+  return {
+    entry: await waitingListRepository.findDetailedById(entryId),
+    appointment: await appointmentRepository.findDetailedById(appointmentId),
+    message: ACCEPT_SUCCESS_MESSAGE,
+  };
+}
+
+// CT-07: AC-03.2 — từ chối đề xuất, slot chuyển ngay cho người kế tiếp.
+async function declineOffer(user, id) {
+  const entryId = parsePositiveId(id, "id");
+
+  await withTransaction(async (client) => {
+    const entry = await lockOwnEntry(client, user, entryId);
+    if (entry.status !== "notified") throw offerNotAvailable();
+
+    await waitingListRepository.updateStatus(client, entryId, "declined");
+    if (entry.reserved_slot_id) await releaseAndRematch(client, entry.reserved_slot_id);
+  });
+
+  return { entry: await waitingListRepository.findDetailedById(entryId), message: DECLINE_SUCCESS_MESSAGE };
+}
+
+// CT-08: AC-03.3, BR-WL-06 — đóng các đề xuất quá 15 phút và chuyển slot cho người kế tiếp.
+// Mỗi đề xuất xử lý trong một transaction riêng. Trả về số đề xuất đã đóng.
+async function expireOverdueOffers() {
+  let expired = 0;
+  for (;;) {
+    const handled = await withTransaction(async (client) => {
+      const entry = await waitingListRepository.findOverdueForUpdate(client);
+      if (!entry) return false;
+      await waitingListRepository.updateStatus(client, entry.id, "expired");
+      if (entry.reserved_slot_id) await releaseAndRematch(client, entry.reserved_slot_id);
+      return true;
+    });
+    if (!handled) return expired;
+    expired += 1;
+  }
+}
+
 module.exports = {
+  acceptOffer,
+  declineOffer,
+  expireOverdueOffers,
   registerWaitingList,
   listMyWaitingList,
   listWaitingListForStaff,

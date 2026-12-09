@@ -1337,7 +1337,11 @@ select {
 }
 
 .wait-check input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
   margin-top: 0.2rem;
+  padding: 0;
   accent-color: var(--brand);
 }
 
@@ -1370,14 +1374,60 @@ select {
 
 .wait-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--gap-3);
   padding: var(--gap-3) 0;
   border-bottom: 1px solid var(--line);
 }
 
+.wait-item .doctor-meta {
+  white-space: normal;
+}
+
 .wait-item:last-child {
   border-bottom: 0;
+}
+
+/* Đề xuất slot trống (US-03): khung nổi bật, đồng hồ đếm ngược 15 phút */
+.offer {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-1);
+  padding: var(--gap-3) var(--gap-4);
+  border: 1px solid var(--brand-line);
+  border-left: 3px solid var(--brand);
+  border-radius: var(--r-md);
+  background: var(--brand-tint);
+}
+
+.offer-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.offer-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.offer-countdown {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--brand-2);
+}
+
+.offer-countdown.is-expired {
+  color: var(--bad, #b42318);
+}
+
+.offer-actions {
+  display: flex;
+  gap: var(--gap-2);
+  margin-top: var(--gap-2);
 }
 
 #myWaitingList {

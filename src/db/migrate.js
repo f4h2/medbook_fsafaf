@@ -87,6 +87,16 @@ async function migrate() {
     alter table waiting_list
       add column if not exists created_by integer references users(id) on delete set null;
 
+    -- CT-05 / BR-WL-05, AC-03.4 (R-03): slot có thêm trạng thái tạm giữ và không khả dụng.
+    alter table slots drop constraint if exists slots_status_check;
+    alter table slots add constraint slots_status_check
+      check (status in ('available', 'booked', 'reserved', 'unavailable'));
+
+    -- CT-05: một slot chỉ được đề xuất cho đúng một lượt chờ (lớp phòng thủ cuối).
+    create unique index if not exists uq_waiting_reserved_slot
+      on waiting_list (reserved_slot_id)
+      where status = 'notified';
+
   `);
 }
 

@@ -15,12 +15,22 @@ function waitingListSelect(where = "", orderBy = "") {
       w.status,
       w.reserved_slot_id as "reservedSlotId",
       to_char(w.expires_at, 'YYYY-MM-DD HH24:MI') as "expiresAt",
+      case
+        when w.status = 'notified' and w.expires_at is not null
+          then greatest(0, ceil(extract(epoch from (w.expires_at - now()))))::int
+      end as "expiresInSeconds",
+      to_char(rs.date, 'YYYY-MM-DD') as "offerDate",
+      to_char(rs.start_time, 'HH24:MI') as "offerStartTime",
+      to_char(rs.end_time, 'HH24:MI') as "offerEndTime",
+      rd.name as "offerDoctorName",
       w.created_by as "createdBy",
       to_char(w.created_at, 'YYYY-MM-DD HH24:MI') as "createdAt"
     from waiting_list w
     join patients p on p.id = w.patient_id
     join specializations sp on sp.id = w.specialization_id
     left join doctors d on d.id = w.doctor_id
+    left join slots rs on rs.id = w.reserved_slot_id and w.status = 'notified'
+    left join doctors rd on rd.id = rs.doctor_id
     ${where}
     ${orderBy}
   `;
@@ -60,7 +70,8 @@ async function listForStaff({ specializationId, statuses }) {
 
 async function findForUpdate(client, id) {
   const result = await client.query(
-    "select id, patient_id, status, reserved_slot_id from waiting_list where id = $1 for update",
+    `select id, patient_id, status, reserved_slot_id, (expires_at > now()) as offer_valid
+     from waiting_list where id = $1 for update`,
     [id],
   );
   return result.rows[0] || null;
@@ -73,7 +84,106 @@ async function updateStatus(client, id, status) {
   );
 }
 
+// CT-06 / BR-WL-03, BR-WL-04: chọn ứng viên phù hợp nhất cho slot vừa trống.
+// - Cùng chuyên khoa, đang 'waiting', chấp nhận bác sĩ bất kỳ hoặc đúng bác sĩ của slot.
+// - Bỏ qua người có lịch booked/confirmed hoặc đề xuất đang mở trùng khung giờ (SCHEDULE_CONFLICT).
+// - Thứ tự: urgent trước -> FIFO created_at -> khớp đích danh bác sĩ.
+// - SKIP LOCKED: hai slot ghép đồng thời không chọn trùng một người.
+async function findMatchCandidate(client, slot) {
+  const result = await client.query(
+    `select w.id, w.patient_id
+     from waiting_list w
+     where w.specialization_id = $1::int
+       and w.status = 'waiting'
+       and (w.any_doctor or w.doctor_id = $2::int)
+       and not exists (
+         select 1
+         from appointments a
+         join slots s2 on s2.id = a.slot_id
+         where a.patient_id = w.patient_id
+           and a.status in ('booked', 'confirmed')
+           and s2.date = $3::date
+           and s2.start_time < $5::time
+           and s2.end_time > $4::time
+       )
+       and not exists (
+         select 1
+         from waiting_list o
+         join slots s3 on s3.id = o.reserved_slot_id
+         where o.patient_id = w.patient_id
+           and o.status = 'notified'
+           and s3.date = $3::date
+           and s3.start_time < $5::time
+           and s3.end_time > $4::time
+       )
+     order by
+       (w.priority = 'urgent') desc,
+       w.created_at asc,
+       (w.doctor_id is not distinct from $2::int) desc,
+       w.id asc
+     limit 1
+     for update of w skip locked`,
+    [slot.specialization_id, slot.doctor_id, slot.date, slot.start_time, slot.end_time],
+  );
+  return result.rows[0] || null;
+}
+
+// BR-WL-05: đề xuất slot, hạn phản hồi tính từ thời điểm máy chủ ghi nhận (R-02).
+async function markNotified(client, id, slotId, offerMinutes) {
+  await client.query(
+    `update waiting_list
+     set status = 'notified',
+         reserved_slot_id = $2,
+         notified_at = now(),
+         expires_at = now() + make_interval(mins => $3),
+         updated_at = now()
+     where id = $1 and status = 'waiting'`,
+    [id, slotId, offerMinutes],
+  );
+}
+
+async function findNotifiedBySlotForUpdate(client, slotId) {
+  const result = await client.query(
+    "select id from waiting_list where reserved_slot_id = $1 and status = 'notified' for update",
+    [slotId],
+  );
+  return result.rows[0] || null;
+}
+
+// BR-WL-08: hoàn trả lượt chờ về 'waiting' với ưu tiên cao.
+async function restoreToWaiting(client, id) {
+  await client.query(
+    `update waiting_list
+     set status = 'waiting',
+         priority = 'urgent',
+         reserved_slot_id = null,
+         notified_at = null,
+         expires_at = null,
+         updated_at = now()
+     where id = $1 and status = 'notified'`,
+    [id],
+  );
+}
+
+// CT-08: lấy từng đề xuất đã quá hạn; SKIP LOCKED để nhiều tiến trình quét không giẫm nhau.
+async function findOverdueForUpdate(client) {
+  const result = await client.query(
+    `select id, reserved_slot_id
+     from waiting_list
+     where status = 'notified' and expires_at <= now()
+     order by expires_at asc, id asc
+     limit 1
+     for update skip locked`,
+  );
+  return result.rows[0] || null;
+}
+
 module.exports = {
+  findMatchCandidate,
+  markNotified,
+  findNotifiedBySlotForUpdate,
+  restoreToWaiting,
+  findOverdueForUpdate,
   waitingListSelect,
   create,
   findDetailedById,

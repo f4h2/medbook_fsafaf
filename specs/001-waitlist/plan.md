@@ -99,6 +99,21 @@ create unique index if not exists uq_patient_active_waiting on waiting_list (pat
 
 Phần `ALTER TABLE slots ... 'reserved','unavailable'` của BP **không** thuộc CT-01 (thuộc CT-05).
 
+## Thiết kế ghép nối (CT-05 → CT-09)
+
+```
+appointmentService.cancelAppointment ─┐
+slotService.createSlot / updateSlot ──┤
+waitingListService.decline / cancel ──┼──> domain/slotMatching.matchSlot(client, slotId) ──> slotRepository, waitingListRepository
+waitingListService.expireOverdueOffers┘                (trong transaction của nơi gọi)
+workers/timeoutSweeper (setInterval 60s) ──> waitingListService.expireOverdueOffers()
+```
+
+- `matchSlot` không mở/đóng transaction: nơi gọi đã khóa và đổi slot trong cùng transaction nên việc giải phóng slot và đề xuất cho người kế tiếp là nguyên tử.
+- Khóa: slot `FOR UPDATE`, ứng viên `FOR UPDATE SKIP LOCKED` (hai slot ghép đồng thời không chọn trùng một người); `uq_waiting_reserved_slot` là lớp phòng thủ cuối.
+- Hạn đề xuất 15 phút (Q1) lưu ở `expires_at` trong DB; sweeper chỉ đọc DB nên bền vững qua restart (R-04).
+- `slots` CHECK mới: `available | booked | reserved | unavailable` (R-03).
+
 ## Complexity Tracking
 
 | Điểm lệch | Lý do | Phương án đơn giản hơn bị loại vì |

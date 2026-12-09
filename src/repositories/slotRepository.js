@@ -73,8 +73,28 @@ async function updateStatus(client, slotId, status) {
   await client.query("update slots set status = $2 where id = $1", [slotId, status]);
 }
 
-// BR-WL-07: trả slot đang tạm giữ về available. Chỉ khớp khi slot ở trạng thái
-// 'reserved' (trạng thái này có sau CT-05), nên hiện tại là no-op an toàn.
+// CT-06: khóa slot kèm thông tin cần để ghép nối (chuyên khoa, khung giờ, còn ở tương lai không).
+async function findForMatching(client, slotId) {
+  const result = await client.query(
+    `select
+       s.id,
+       s.status,
+       s.doctor_id,
+       d.specialization_id,
+       to_char(s.date, 'YYYY-MM-DD') as date,
+       s.start_time::text as start_time,
+       s.end_time::text as end_time,
+       (s.date + s.start_time) > localtimestamp as is_future
+     from slots s
+     join doctors d on d.id = s.doctor_id
+     where s.id = $1
+     for update of s`,
+    [slotId],
+  );
+  return result.rows[0] || null;
+}
+
+// BR-WL-06, BR-WL-07: trả slot đang tạm giữ về available (chỉ khi slot đang 'reserved').
 async function releaseReserved(client, slotId) {
   await client.query(
     "update slots set status = 'available' where id = $1 and status = 'reserved'",
@@ -106,5 +126,6 @@ module.exports = {
   findForUpdate,
   updateStatus,
   releaseReserved,
+  findForMatching,
   updateSlot,
 };

@@ -196,14 +196,18 @@ Tất cả endpoint dùng JSON và prefix `/api`.
 | POST | `/api/appointments/:id/confirm` | staff | Xác nhận lịch |
 | POST | `/api/appointments/:id/cancel` | patient, staff | Hủy lịch |
 
-### Waiting list (tuần 3 - CT-01, CT-02, CT-03, CT-04, CT-10)
+### Waiting list (tuần 3 - CT-01 → CT-10)
 
 | Method | Path | Vai | Mô tả |
 | --- | --- | --- | --- |
 | POST | `/api/waiting-list` | patient, staff | Đăng ký danh sách chờ `{ specializationId, anyDoctor?, doctorId? }`; staff đăng ký hộ thêm `{ patientId, priority? }` (`normal`/`urgent`). Trả `{ data, message }` |
 | GET | `/api/waiting-list/my` | patient | Lượt chờ của chính mình |
 | GET | `/api/waiting-list` | staff | Danh sách chờ, lọc `?specializationId=&status=` (mặc định lượt đang hoạt động; `status=all` lấy tất cả), `urgent` trước rồi FIFO |
+| POST | `/api/waiting-list/:id/accept` | patient | Chấp nhận đề xuất `{ type? }` → tạo lịch `booked`; hết hạn/slot bị thu hồi → 409 `OFFER_NOT_AVAILABLE` |
+| POST | `/api/waiting-list/:id/decline` | patient | Từ chối đề xuất; slot chuyển ngay cho người kế tiếp |
 | DELETE | `/api/waiting-list/:id` | patient, staff | Hủy lượt chờ `waiting`/`notified`; bệnh nhân chỉ hủy lượt của mình (lượt của người khác trả 404), lượt đã đóng trả 409 `WAITING_LIST_NOT_ACTIVE` |
+
+**Ghép nối tự động (CT-06):** mỗi khi slot trở thành trống (hủy lịch, staff mở lại hoặc tạo slot, từ chối, quá hạn, hủy lượt đang có đề xuất), hệ thống chọn người chờ phù hợp (`urgent` → FIFO → đúng bác sĩ, bỏ qua người trùng lịch), chuyển slot sang `reserved` và lượt chờ sang `notified` với hạn 15 phút. Tiến trình nền quét đề xuất quá hạn mỗi 60 giây (`SWEEP_INTERVAL_MS`). Staff `PUT /api/slots/:id { status: "unavailable" }` với slot `reserved` sẽ hoàn trả lượt chờ về `waiting` với ưu tiên `urgent`.
 
 ## 11. Frontend
 

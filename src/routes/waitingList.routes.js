@@ -53,4 +53,26 @@ router.delete("/waiting-list/:id", demoAuth, requireRole("patient", "staff"), as
   }
 });
 
+// CT-07: AC-03.1, AC-03.5 — bệnh nhân chấp nhận đề xuất.
+router.post("/waiting-list/:id/accept", demoAuth, requireRole("patient"), async (req, res, next) => {
+  try {
+    const { entry, appointment, message } = await waitingListService.acceptOffer(req.user, req.params.id, {
+      type: req.body.type,
+    });
+    res.json({ data: { entry, appointment }, message });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// CT-07: AC-03.2 — bệnh nhân từ chối đề xuất.
+router.post("/waiting-list/:id/decline", demoAuth, requireRole("patient"), async (req, res, next) => {
+  try {
+    const { entry, message } = await waitingListService.declineOffer(req.user, req.params.id);
+    res.json({ data: entry, message });
+  } catch (error) {
+    next(error);
+  }
+});
+
 module.exports = router;

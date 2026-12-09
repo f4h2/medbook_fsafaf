@@ -7,6 +7,7 @@ const authRoutes = require("./src/routes/auth.routes");
 const doctorRoutes = require("./src/routes/doctors.routes");
 const appointmentRoutes = require("./src/routes/appointments.routes");
 const waitingListRoutes = require("./src/routes/waitingList.routes");
+const { startTimeoutSweeper } = require("./src/workers/timeoutSweeper");
 
 const PORT = Number(process.env.PORT || 4300);
 
@@ -57,6 +58,7 @@ async function start() {
   app.listen(PORT, () => {
     console.log(`MedBook đang chạy tại http://localhost:${PORT}`);
   });
+  startTimeoutSweeper();
 }
 
 if (require.main === module) {
