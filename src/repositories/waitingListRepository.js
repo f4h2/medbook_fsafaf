@@ -1,4 +1,8 @@
 const { query } = require("../db/pool");
+const { CLINIC_TIMEZONE } = require("../config");
+
+// Hiển thị giờ theo múi giờ phòng khám (giá trị cấu hình đã kiểm tra định dạng ở config.js).
+const localTime = (column) => `to_char(${column} at time zone '${CLINIC_TIMEZONE}', 'YYYY-MM-DD HH24:MI')`;
 
 function waitingListSelect(where = "", orderBy = "") {
   return `
@@ -14,7 +18,7 @@ function waitingListSelect(where = "", orderBy = "") {
       w.priority,
       w.status,
       w.reserved_slot_id as "reservedSlotId",
-      to_char(w.expires_at, 'YYYY-MM-DD HH24:MI') as "expiresAt",
+      ${localTime("w.expires_at")} as "expiresAt",
       case
         when w.status = 'notified' and w.expires_at is not null
           then greatest(0, ceil(extract(epoch from (w.expires_at - now()))))::int
@@ -24,7 +28,7 @@ function waitingListSelect(where = "", orderBy = "") {
       to_char(rs.end_time, 'HH24:MI') as "offerEndTime",
       rd.name as "offerDoctorName",
       w.created_by as "createdBy",
-      to_char(w.created_at, 'YYYY-MM-DD HH24:MI') as "createdAt"
+      ${localTime("w.created_at")} as "createdAt"
     from waiting_list w
     join patients p on p.id = w.patient_id
     join specializations sp on sp.id = w.specialization_id
@@ -165,6 +169,28 @@ async function restoreToWaiting(client, id) {
   );
 }
 
+// T031: khóa một lượt đang 'waiting' để ghép; đang bị giao dịch khác giữ thì bỏ qua.
+async function findWaitingForMatch(client, id) {
+  const result = await client.query(
+    `select id, patient_id, specialization_id, doctor_id, any_doctor
+     from waiting_list
+     where id = $1 and status = 'waiting'
+     for update skip locked`,
+    [id],
+  );
+  return result.rows[0] || null;
+}
+
+// T031: các lượt đang chờ theo thứ tự xét BR-WL-03 (sweeper quét lượt còn sót).
+async function listWaitingIdsInPriorityOrder() {
+  const rows = await query(
+    `select id from waiting_list
+     where status = 'waiting'
+     order by (priority = 'urgent') desc, created_at asc, id asc`,
+  );
+  return rows.map((row) => row.id);
+}
+
 // CT-08: lấy từng đề xuất đã quá hạn; SKIP LOCKED để nhiều tiến trình quét không giẫm nhau.
 async function findOverdueForUpdate(client) {
   const result = await client.query(
@@ -179,6 +205,8 @@ async function findOverdueForUpdate(client) {
 }
 
 module.exports = {
+  findWaitingForMatch,
+  listWaitingIdsInPriorityOrder,
   findMatchCandidate,
   markNotified,
   findNotifiedBySlotForUpdate,

@@ -17,6 +17,8 @@ import {
 import {
   createSlot,
   loadManageSlots,
+  loadStaffWaitingList,
+  renderStaffWaitingFilter,
   renderSlotDoctorOptions,
   loadStaffAppointments,
 } from "./views/staff.js";
@@ -59,6 +61,7 @@ const NAV = {
     ["staffView", "Tổng quan"],
     ["staffAppointments", "Lịch hẹn"],
     ["manageSlots", "Lịch làm việc"],
+    ["staffWaitingPanel", "Danh sách chờ"],
   ],
 };
 
@@ -96,7 +99,7 @@ async function loadAll() {
   if (state.user.role === "patient") {
     await Promise.all([loadDoctors(), loadMyAppointments(), loadMyWaitingList()]);
   } else {
-    await Promise.all([loadStaffAppointments(), loadManageSlots()]);
+    await Promise.all([loadStaffAppointments(), loadManageSlots(), loadStaffWaitingList()]);
   }
   el("apiStatus").textContent = "Đã kết nối";
 }
@@ -104,10 +107,11 @@ async function loadAll() {
 async function loadAfterLogin() {
   renderUserShell();
   if (state.user.role === "patient") {
-    el("slotList").innerHTML = emptyState("Chọn một bác sĩ để xem khung giờ còn trống.");
+    el("slotList").innerHTML = emptyState("Đang tải khung giờ trống…");
   }
   await loadSpecializations();
   if (state.user.role === "patient") renderWaitingForm();
+  else renderStaffWaitingFilter();
   await loadDoctors();
   renderSlotDoctorOptions();
   await loadAll();
@@ -157,6 +161,14 @@ function bindEvents() {
     if (event.key === "Enter") guard(loadDoctors)(event);
   });
   el("slotDate").addEventListener("change", guard(() => loadSlots()));
+  el("clearSlotDate").addEventListener(
+    "click",
+    guard(() => {
+      el("slotDate").value = "";
+      return loadSlots();
+    }),
+  );
+  el("showAllSlots").addEventListener("click", guard(() => loadSlots(null)));
   reloadButton("refreshMyAppointments", loadMyAppointments);
 
   el("staffDate").addEventListener("change", guard(loadAll));
@@ -165,20 +177,42 @@ function bindEvents() {
   el("slotForm").addEventListener("submit", guard(createSlot));
 
   bindWaitingEvents(guard);
+  el("staffShowCancelled").addEventListener("change", guard(loadStaffAppointments));
+  el("staffWaitingSpecialization").addEventListener("change", guard(loadStaffWaitingList));
+  reloadButton("refreshStaffWaiting", loadStaffWaitingList);
   reloadButton("refreshMyWaiting", loadMyWaitingList);
 
   window.addEventListener("medbook:reload", guard(loadAll));
 }
 
+/* T033/T034: tự làm mới định kỳ để bệnh nhân nhận thông báo đề xuất và lễ tân thấy
+   thay đổi mà không phải bấm "Tải lại". Lỗi mạng tạm thời được bỏ qua. */
+const POLL_MS = 15000;
+
+async function poll() {
+  if (!state.user) return;
+  try {
+    if (state.user.role === "patient") {
+      await Promise.all([loadMyWaitingList(), loadMyAppointments()]);
+    } else {
+      await Promise.all([loadStaffAppointments(), loadManageSlots(), loadStaffWaitingList()]);
+    }
+  } catch {
+    /* thử lại ở lượt sau */
+  }
+}
+
 async function boot() {
   try {
-    el("slotDate").value = today();
+    el("slotDate").value = ""; // mặc định hiện lịch trống của mọi ngày
     el("staffDate").value = today();
     el("newSlotDate").value = today();
     syncThemeButton(activeTheme());
 
     await loadUsers();
     bindEvents();
+
+    window.setInterval(poll, POLL_MS);
 
     if (await restoreSession()) {
       await loadAfterLogin();

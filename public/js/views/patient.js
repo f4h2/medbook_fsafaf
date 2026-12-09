@@ -64,6 +64,7 @@ export async function loadDoctors() {
     : empty("Không có bác sĩ nào khớp bộ lọc hiện tại.");
 
   onClick(list, "[data-doctor]", (button) => loadSlots(Number(button.dataset.doctor)));
+  if (state.user && state.user.role === "patient" && !state.selectedDoctorId) await loadSlots(null);
   onClick(list, "[data-wait-doctor]", (button) =>
     prefillWaitingForm({
       specializationId: Number(button.dataset.waitSpecialization),
@@ -72,29 +73,43 @@ export async function loadDoctors() {
   );
 }
 
+/* Khung giờ trống: mặc định hiện TẤT CẢ slot trống của mọi bác sĩ đang hiển thị ở danh sách
+   bên trái (đã lọc theo chuyên khoa / tên), mọi ngày sắp tới. Bấm "Xem giờ" để xem riêng một
+   bác sĩ; bấm "Tất cả bác sĩ" để quay lại. Ô ngày để trống = mọi ngày. */
 export async function loadSlots(doctorId = state.selectedDoctorId) {
-  if (!doctorId) return;
-  state.selectedDoctorId = doctorId;
-
+  state.selectedDoctorId = doctorId || null;
   const date = el("slotDate").value;
-  const slots = await api(
-    `/api/doctors/${doctorId}/slots${date ? `?date=${encodeURIComponent(date)}` : ""}`,
-  );
 
-  const doctor = state.doctors.find((item) => item.id === doctorId);
+  let slots;
+  if (state.selectedDoctorId) {
+    slots = await api(
+      `/api/doctors/${state.selectedDoctorId}/slots${date ? `?date=${encodeURIComponent(date)}` : ""}`,
+    );
+  } else {
+    const visibleDoctors = new Set(state.doctors.map((doctor) => doctor.id));
+    slots = (await api("/api/slots/available")).filter(
+      (slot) => visibleDoctors.has(slot.doctorId) && (!date || slot.date === date),
+    );
+  }
+
+  const doctor = state.doctors.find((item) => item.id === state.selectedDoctorId);
+  const when = date ? ` · ngày ${date}` : " · mọi ngày";
   el("slotHint").textContent = doctor
-    ? `${doctor.name} · ${doctor.specialization} · Phòng ${doctor.room}`
-    : "Khung giờ còn trống";
+    ? `${doctor.name} · ${doctor.specialization} · Phòng ${doctor.room}${when} · ${slots.length} khung giờ trống`
+    : `Tất cả bác sĩ đang hiển thị${when} · ${slots.length} khung giờ trống`;
+  el("showAllSlots").classList.toggle("hidden", !doctor);
 
   const list = el("slotList");
   renderRail(list, slots, {
-    emptyText: "Bác sĩ này không còn giờ trống cho lựa chọn hiện tại.",
+    emptyText: doctor
+      ? "Bác sĩ này không còn giờ trống cho lựa chọn hiện tại. Bạn có thể bấm \"Chờ\" để vào danh sách chờ."
+      : "Không còn khung giờ trống nào khớp bộ lọc. Hãy đăng ký danh sách chờ bên dưới.",
     row: (slot) => ({
       state: "is-open",
       body: `
         <span class="rail-main">
           <span class="rail-title">${escapeHtml(slot.doctorName)}</span>
-          <span class="rail-meta">Phòng ${escapeHtml(slot.room)} · ${escapeHtml(slot.specialization)}</span>
+          <span class="rail-meta">${escapeHtml(slot.specialization)} · Phòng ${escapeHtml(slot.room)}</span>
         </span>
         <span class="rail-actions">
           <button class="btn btn--primary btn--sm" data-book="${escapeHtml(slot.id)}">Giữ chỗ</button>

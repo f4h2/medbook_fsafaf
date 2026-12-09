@@ -34,9 +34,9 @@ function formatRemaining(seconds) {
 
 /* Đồng hồ đếm ngược 15 phút (US-03). Mốc hết hạn do máy chủ quyết định; đồng hồ chỉ
    để hiển thị — bấm Chấp nhận sau khi hết hạn vẫn bị máy chủ trả 409 (AC-03.5). */
-function startCountdowns(list) {
+function startCountdowns() {
   window.clearInterval(countdownTimer);
-  const nodes = [...list.querySelectorAll("[data-deadline]")];
+  const nodes = [...document.querySelectorAll("[data-deadline]")];
   if (!nodes.length) return;
 
   const tick = () => {
@@ -48,6 +48,76 @@ function startCountdowns(list) {
   };
   tick();
   countdownTimer = window.setInterval(tick, 1000);
+}
+
+/* ── T033: thông báo đề xuất (US-03 Web Banner) ──────────────────────────
+   Giao diện tự kiểm tra định kỳ; có đề xuất mới thì hiện banner cố định đầu trang,
+   kèm thông báo của trình duyệt nếu người dùng đã cho phép. */
+const seenOffers = new Set();
+
+export function askNotificationPermission() {
+  if ("Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
+function notifyBrowser(item) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const notice = new Notification("MedBook: có lịch trống cho bạn", {
+    body: `${item.offerDoctorName} · ${item.offerDate} ${item.offerStartTime}. Phản hồi trong 15 phút.`,
+    tag: `medbook-offer-${item.id}`,
+  });
+  notice.onclick = () => {
+    window.focus();
+    el("offerBanner").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+}
+
+function renderOfferBanner(entries) {
+  const banner = el("offerBanner");
+  const offers = entries.filter((item) => item.status === "notified");
+  if (!offers.length) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    document.title = "MedBook";
+    return;
+  }
+
+  offers.forEach((item) => {
+    if (seenOffers.has(item.id)) return;
+    seenOffers.add(item.id);
+    toast("Có lịch trống dành cho bạn — hãy xác nhận trong 15 phút");
+    notifyBrowser(item);
+  });
+
+  document.title = "(1) Có lịch trống · MedBook";
+  banner.classList.remove("hidden");
+  banner.innerHTML = offers
+    .map((item) => {
+      const deadline = Date.now() + (item.expiresInSeconds || 0) * 1000;
+      return `
+        <div class="offer-banner-item">
+          <div>
+            <p class="offer-title">🔔 Lịch của bạn đã được đẩy lên từ danh sách chờ</p>
+            <p class="offer-meta">
+              ${escapeHtml(item.specialization)} · ${escapeHtml(item.offerDoctorName)}
+              · ${escapeHtml(item.offerDate)} · ${escapeHtml(item.offerStartTime)}–${escapeHtml(item.offerEndTime)}
+            </p>
+            <p class="offer-meta">Bạn có nhận lịch này không? Còn
+              <strong class="offer-countdown" data-deadline="${deadline}"></strong> để trả lời,
+              quá hạn lịch sẽ chuyển cho người kế tiếp.</p>
+          </div>
+          <div class="offer-actions">
+            <button class="btn btn--primary" data-accept-offer="${escapeHtml(item.id)}">Có, nhận lịch</button>
+            <button class="btn btn--quiet" data-decline-offer="${escapeHtml(item.id)}">Không</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  onClick(banner, "[data-accept-offer]", (button) => respondOffer(Number(button.dataset.acceptOffer), "accept"));
+  onClick(banner, "[data-decline-offer]", (button) => respondOffer(Number(button.dataset.declineOffer), "decline"));
 }
 
 function offerHtml(item) {
@@ -139,6 +209,7 @@ export function renderWaitingForm() {
 
 export async function registerWaiting(event) {
   event.preventDefault();
+  askNotificationPermission();
 
   // Gửi đúng những gì người dùng chọn; mọi kiểm tra nghiệp vụ do máy chủ quyết định,
   // để giao diện phản ánh trung thực hành vi của API khi test.
@@ -157,7 +228,10 @@ export async function registerWaiting(event) {
 }
 
 export async function loadMyWaitingList() {
-  if (!state.user || state.user.role !== "patient") return;
+  if (!state.user || state.user.role !== "patient") {
+    el("offerBanner").classList.add("hidden");
+    return;
+  }
 
   const entries = await api("/api/waiting-list/my");
   updateMetric("myWaitingMetric", entries.filter((item) => ACTIVE.includes(item.status)).length);
@@ -192,7 +266,8 @@ export async function loadMyWaitingList() {
   onClick(list, "[data-cancel-wait]", (button) => cancelWaiting(Number(button.dataset.cancelWait)));
   onClick(list, "[data-accept-offer]", (button) => respondOffer(Number(button.dataset.acceptOffer), "accept"));
   onClick(list, "[data-decline-offer]", (button) => respondOffer(Number(button.dataset.declineOffer), "decline"));
-  startCountdowns(list);
+  renderOfferBanner(entries);
+  startCountdowns();
 }
 
 async function respondOffer(id, action) {

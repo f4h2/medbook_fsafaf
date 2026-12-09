@@ -90,6 +90,9 @@ async function seed(options = {}) {
           select 1 from appointments a
           where a.slot_id = slots.id and a.status in ('booked', 'confirmed')
         ) then 'booked'
+        -- CT-05: seed chạy lại mỗi lần khởi động không được xóa trạng thái do hệ thống
+        -- (slot đang tạm giữ cho đề xuất danh sách chờ) hoặc nhân viên (bác sĩ bận) đặt.
+        when slots.status in ('reserved', 'unavailable') then slots.status
         else excluded.status
       end;
   `);

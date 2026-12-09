@@ -4,7 +4,7 @@ const doctorRepository = require("../repositories/doctorRepository");
 const patientRepository = require("../repositories/patientRepository");
 const slotRepository = require("../repositories/slotRepository");
 const appointmentRepository = require("../repositories/appointmentRepository");
-const { matchSlot } = require("../domain/slotMatching");
+const { matchSlot, matchEntry } = require("../domain/slotMatching");
 const { toInt, required } = require("../utils/validate");
 const { httpError } = require("../errors");
 
@@ -101,6 +101,9 @@ async function registerWaitingList(user, { patientId, specializationId, doctorId
     }
     throw error;
   }
+
+  // T031: còn slot trống phù hợp thì đề xuất ngay.
+  await withTransaction((client) => matchEntry(client, created.id));
 
   const entry = await waitingListRepository.findDetailedById(created.id);
   return { entry, message: REGISTER_SUCCESS_MESSAGE };
@@ -246,6 +249,17 @@ async function declineOffer(user, id) {
   return { entry: await waitingListRepository.findDetailedById(entryId), message: DECLINE_SUCCESS_MESSAGE };
 }
 
+// T031: ghép các lượt 'waiting' còn sót với slot trống (theo thứ tự BR-WL-03).
+// Trả về số lượt vừa được đề xuất.
+async function matchPendingEntries() {
+  let matched = 0;
+  for (const id of await waitingListRepository.listWaitingIdsInPriorityOrder()) {
+    const slotId = await withTransaction((client) => matchEntry(client, id));
+    if (slotId) matched += 1;
+  }
+  return matched;
+}
+
 // CT-08: AC-03.3, BR-WL-06 — đóng các đề xuất quá 15 phút và chuyển slot cho người kế tiếp.
 // Mỗi đề xuất xử lý trong một transaction riêng. Trả về số đề xuất đã đóng.
 async function expireOverdueOffers() {
@@ -267,6 +281,7 @@ module.exports = {
   acceptOffer,
   declineOffer,
   expireOverdueOffers,
+  matchPendingEntries,
   registerWaitingList,
   listMyWaitingList,
   listWaitingListForStaff,

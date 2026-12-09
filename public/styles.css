@@ -1430,6 +1430,43 @@ select {
   margin-top: var(--gap-2);
 }
 
+/* T033: banner thông báo đề xuất, dính ở đầu vùng nội dung */
+.offer-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-2);
+  margin-bottom: var(--gap-4);
+}
+
+.offer-banner-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-3);
+  padding: var(--gap-4);
+  border: 1px solid var(--brand-line);
+  border-left: 4px solid var(--brand);
+  border-radius: var(--r-lg);
+  background: var(--brand-tint);
+  box-shadow: 0 6px 20px rgb(13 27 42 / 12%);
+  animation: offer-in 0.35s var(--ease);
+}
+
+.offer-banner-item .offer-actions {
+  margin-top: 0;
+}
+
+@keyframes offer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
 #myWaitingList {
   padding-top: var(--gap-2);
 }

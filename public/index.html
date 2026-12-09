@@ -146,6 +146,9 @@
           <p id="apiStatus" class="status" role="status">Đang kết nối</p>
         </header>
 
+        <!-- T033 / US-03: banner thông báo đề xuất slot trống (bệnh nhân) -->
+        <div id="offerBanner" class="offer-banner hidden" role="alert" aria-live="assertive"></div>
+
         <!-- ───────────  BỆNH NHÂN  ─────────── -->
         <section id="patientView" class="view">
           <dl class="statbar">
@@ -175,11 +178,13 @@
               <header class="panel-head">
                 <div>
                   <h2>Khung giờ trống</h2>
-                  <p id="slotHint">Chọn một bác sĩ để xem lịch khám.</p>
+                  <p id="slotHint">Tất cả khung giờ trống của các bác sĩ.</p>
                 </div>
+                <button id="showAllSlots" class="btn btn--quiet hidden" type="button">Tất cả bác sĩ</button>
               </header>
               <div class="controls">
-                <input id="slotDate" type="date" aria-label="Ngày khám" />
+                <input id="slotDate" type="date" aria-label="Ngày khám (để trống = mọi ngày)" title="Để trống để xem mọi ngày" />
+                <button id="clearSlotDate" class="btn btn--quiet" type="button">Mọi ngày</button>
                 <select id="appointmentType" aria-label="Hình thức khám">
                   <option value="in_person">Khám trực tiếp</option>
                   <option value="online">Tư vấn online</option>
@@ -258,6 +263,9 @@
                 <div class="controls controls--tight">
                   <input id="staffDate" type="date" aria-label="Ngày" />
                   <button id="loadStaffAppointments" class="btn btn--primary" type="button">Tải lịch</button>
+                  <label class="wait-check" title="Lịch đã hủy được ẩn mặc định">
+                    <input id="staffShowCancelled" type="checkbox" /> Hiện lịch đã hủy
+                  </label>
                 </div>
               </header>
               <div id="staffAppointments" class="rail-wrap"></div>
@@ -297,6 +305,21 @@
               <div id="manageSlots" class="rail-wrap"></div>
             </section>
           </div>
+
+          <!-- T034 / US-08: lễ tân xem danh sách chờ theo thứ tự xét và hủy hộ -->
+          <section id="staffWaitingPanel" class="panel">
+            <header class="panel-head">
+              <div>
+                <h2>Danh sách chờ</h2>
+                <p>Thứ tự xét: ca khẩn trước, rồi ai đăng ký trước. Hệ thống tự đẩy người phù hợp khi có slot trống.</p>
+              </div>
+              <div class="controls controls--tight">
+                <select id="staffWaitingSpecialization" aria-label="Chuyên khoa"></select>
+                <button id="refreshStaffWaiting" class="btn btn--quiet" type="button">Tải lại</button>
+              </div>
+            </header>
+            <div id="staffWaitingList" class="doctors"></div>
+          </section>
         </section>
       </main>
     </div>

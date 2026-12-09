@@ -17,14 +17,16 @@ export async function loadStaffAppointments() {
   if (state.user.role !== "staff") return;
 
   const date = el("staffDate").value;
-  const appointments = await api(
-    `/api/appointments${date ? `?date=${encodeURIComponent(date)}` : ""}`,
-  );
-  updateMetric("staffAppointmentMetric", appointments.length);
+  const all = await api(`/api/appointments${date ? `?date=${encodeURIComponent(date)}` : ""}`);
+  // T034: lịch đã hủy được ẩn mặc định để lễ tân chỉ thấy lịch còn hiệu lực.
+  const appointments = el("staffShowCancelled").checked
+    ? all
+    : all.filter((item) => item.status !== "cancelled");
+  updateMetric("staffAppointmentMetric", all.filter((item) => item.status !== "cancelled").length);
 
   const list = el("staffAppointments");
   renderRail(list, appointments, {
-    emptyText: "Không có lịch hẹn nào trong ngày đã chọn.",
+    emptyText: "Không có lịch hẹn còn hiệu lực trong ngày đã chọn.",
     row: (item) => ({
       state:
         item.status === "cancelled"
@@ -158,4 +160,64 @@ export async function updateSlot(id, changes) {
       : SLOT_TOASTS[changes.status] || "Đã cập nhật khung giờ",
   );
   await loadManageSlots();
+}
+
+/* ── T034 / US-08: lễ tân xem danh sách chờ và hủy hộ ─────────────────── */
+
+const WAIT_STATUS = {
+  waiting: '<span class="chip chip--pending">Đang chờ</span>',
+  notified: '<span class="chip chip--open">Đã đẩy lịch, chờ trả lời</span>',
+};
+
+export function renderStaffWaitingFilter() {
+  el("staffWaitingSpecialization").innerHTML = [
+    '<option value="">Tất cả chuyên khoa</option>',
+    ...state.specializations.map(
+      (item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`,
+    ),
+  ].join("");
+}
+
+export async function loadStaffWaitingList() {
+  if (!state.user || state.user.role !== "staff") return;
+
+  const specializationId = el("staffWaitingSpecialization").value;
+  const entries = await api(
+    `/api/waiting-list${specializationId ? `?specializationId=${encodeURIComponent(specializationId)}` : ""}`,
+  );
+
+  const list = el("staffWaitingList");
+  list.innerHTML = entries.length
+    ? entries
+        .map(
+          (item, index) => `
+            <article class="wait-item">
+              <span class="doctor-mono" aria-hidden="true">${index + 1}</span>
+              <div class="doctor-main">
+                <span class="doctor-name">${escapeHtml(item.patientName)}</span>
+                <p class="doctor-meta">
+                  ${escapeHtml(item.specialization)}
+                  · ${item.anyDoctor ? "Bác sĩ bất kỳ" : `Chỉ ${escapeHtml(item.doctorName)}`}
+                  · Đăng ký ${escapeHtml(item.createdAt)}
+                  ${
+                    item.status === "notified"
+                      ? `<br />Đã đẩy lịch: ${escapeHtml(item.offerDoctorName)} · ${escapeHtml(item.offerDate)} ${escapeHtml(item.offerStartTime)} · hết hạn ${escapeHtml(item.expiresAt)}`
+                      : ""
+                  }
+                </p>
+              </div>
+              ${item.priority === "urgent" ? '<span class="chip chip--busy">Khẩn</span>' : ""}
+              ${WAIT_STATUS[item.status] || escapeHtml(item.status)}
+              <button class="btn btn--danger btn--sm" data-staff-cancel-wait="${escapeHtml(item.id)}">Hủy hộ</button>
+            </article>
+          `,
+        )
+        .join("")
+    : '<p class="empty">Không có ai trong danh sách chờ.</p>';
+
+  onClick(list, "[data-staff-cancel-wait]", async (button) => {
+    await api(`/api/waiting-list/${button.dataset.staffCancelWait}`, { method: "DELETE" });
+    toast("Đã hủy lượt chờ");
+    window.dispatchEvent(new CustomEvent("medbook:reload"));
+  });
 }

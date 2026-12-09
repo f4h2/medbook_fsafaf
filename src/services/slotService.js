@@ -2,7 +2,7 @@ const { getClient } = require("../db/pool");
 const slotRepository = require("../repositories/slotRepository");
 const appointmentRepository = require("../repositories/appointmentRepository");
 const waitingListRepository = require("../repositories/waitingListRepository");
-const { matchSlot } = require("../domain/slotMatching");
+const { matchSlot, matchEntry } = require("../domain/slotMatching");
 const { toInt, required } = require("../utils/validate");
 const { httpError } = require("../errors");
 
@@ -36,18 +36,56 @@ async function listManageableSlots({ date }) {
   return slotRepository.listAllUpcoming({ date });
 }
 
+// T035: giờ kết thúc phải sau giờ bắt đầu và không chồng slot khác của cùng bác sĩ.
+async function assertNoOverlap(client, { doctorId, date, startTime, endTime, excludeId }) {
+  if (String(endTime) <= String(startTime)) {
+    throw httpError(400, "Giờ kết thúc phải sau giờ bắt đầu");
+  }
+  const overlap = await slotRepository.findOverlapping(client, { doctorId, date, startTime, endTime, excludeId });
+  if (overlap) {
+    throw httpError(
+      409,
+      `Bác sĩ đã có khung giờ trùng thời gian này (${overlap.startTime}–${overlap.endTime})`,
+      "SLOT_OVERLAP",
+    );
+  }
+}
+
+function normalizeTime(value) {
+  // "8:00" / "08:00" / "08:00:00" -> "08:00" để so sánh chuỗi đúng thứ tự.
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value));
+  if (!match) throw httpError(400, "Giờ không hợp lệ");
+  return `${match[1].padStart(2, "0")}:${match[2]}`;
+}
+
 async function createSlot({ doctorId, date, startTime, endTime }) {
-  const created = await slotRepository.createSlot({
-    doctorId: toInt(required(doctorId, "doctorId")),
-    date: required(date, "date"),
-    startTime: required(startTime, "startTime"),
-    endTime: required(endTime, "endTime"),
-    status: "available",
+  const normalizedDoctorId = toInt(required(doctorId, "doctorId"));
+  const normalizedDate = required(date, "date");
+  const normalizedStart = normalizeTime(required(startTime, "startTime"));
+  const normalizedEnd = normalizeTime(required(endTime, "endTime"));
+
+  const slotId = await withTransaction(async (client) => {
+    if (!(await slotRepository.lockDoctor(client, normalizedDoctorId))) {
+      throw httpError(404, "Không tìm thấy bác sĩ");
+    }
+    await assertNoOverlap(client, {
+      doctorId: normalizedDoctorId,
+      date: normalizedDate,
+      startTime: normalizedStart,
+      endTime: normalizedEnd,
+    });
+    const created = await slotRepository.insertSlot(client, {
+      doctorId: normalizedDoctorId,
+      date: normalizedDate,
+      startTime: normalizedStart,
+      endTime: normalizedEnd,
+    });
+    // CT-06: slot mới là slot trống phát sinh -> ghép ngay nếu có người chờ phù hợp.
+    await matchSlot(client, created.id);
+    return created.id;
   });
 
-  // CT-06: slot mới là slot trống phát sinh -> ghép ngay nếu có người chờ phù hợp.
-  await withTransaction((client) => matchSlot(client, created.id));
-  return slotRepository.findDetailedById(created.id);
+  return slotRepository.findDetailedById(slotId);
 }
 
 async function updateSlot({ id, startTime, endTime, status }) {
@@ -83,6 +121,11 @@ async function updateSlot({ id, startTime, endTime, status }) {
 
       await slotRepository.updateStatus(client, slotId, normalizedStatus);
 
+      // T031: lượt vừa được hoàn trả thử ngay slot trống khác phù hợp.
+      if (slot.status === "reserved" && offer) {
+        await matchEntry(client, offer.id);
+      }
+
       // CT-06: slot vừa được mở lại -> ghép cho người chờ phù hợp.
       if (normalizedStatus === "available" && slot.status !== "available") {
         await matchSlot(client, slotId);
@@ -90,7 +133,25 @@ async function updateSlot({ id, startTime, endTime, status }) {
     });
   }
 
-  const updated = await slotRepository.updateSlot({ id: slotId, startTime, endTime });
+  if (startTime || endTime) {
+    await withTransaction(async (client) => {
+      const current = await slotRepository.findById(client, slotId);
+      if (!current) throw httpError(404, "Không tìm thấy khung giờ");
+      await slotRepository.lockDoctor(client, current.doctor_id);
+      const nextStart = normalizeTime(startTime || current.start_time);
+      const nextEnd = normalizeTime(endTime || current.end_time);
+      await assertNoOverlap(client, {
+        doctorId: current.doctor_id,
+        date: current.date,
+        startTime: nextStart,
+        endTime: nextEnd,
+        excludeId: slotId,
+      });
+      await slotRepository.updateTimes(client, { id: slotId, startTime: nextStart, endTime: nextEnd });
+    });
+  }
+
+  const updated = await slotRepository.findDetailedById(slotId);
   if (!updated) throw httpError(404, "Không tìm thấy khung giờ");
   return updated;
 }

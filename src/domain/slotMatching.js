@@ -11,12 +11,15 @@ const waitingListRepository = require("../repositories/waitingListRepository");
 // Q1 (RequirementClarificationLog): thời hạn phản hồi đề xuất là 15 phút.
 const OFFER_MINUTES = 15;
 
+// T032: "slot còn ở tương lai" tính theo giờ phòng khám, không theo giờ UTC của DB.
+const { CLINIC_TIMEZONE } = require("../config");
+
 /**
  * Tìm người phù hợp nhất cho slot và tạm giữ slot cho họ.
  * @returns {Promise<number|null>} id lượt chờ được đề xuất, hoặc null nếu không ghép.
  */
 async function matchSlot(client, slotId) {
-  const slot = await slotRepository.findForMatching(client, slotId);
+  const slot = await slotRepository.findForMatching(client, slotId, CLINIC_TIMEZONE);
   // Chỉ ghép slot đang trống và còn ở tương lai (US-05).
   if (!slot || slot.status !== "available" || !slot.is_future) return null;
 
@@ -29,4 +32,21 @@ async function matchSlot(client, slotId) {
   return candidate.id;
 }
 
-module.exports = { matchSlot, OFFER_MINUTES };
+/**
+ * T031: ghép theo lượt chờ — khi bệnh nhân vừa đăng ký (hoặc được hoàn trả lượt) mà vẫn
+ * còn slot trống phù hợp, đề xuất ngay slot sớm nhất thay vì để họ nằm chờ.
+ * @returns {Promise<number|null>} id slot được tạm giữ, hoặc null.
+ */
+async function matchEntry(client, entryId) {
+  const entry = await waitingListRepository.findWaitingForMatch(client, entryId);
+  if (!entry) return null;
+
+  const slot = await slotRepository.findAvailableForEntry(client, entry, CLINIC_TIMEZONE);
+  if (!slot) return null;
+
+  await slotRepository.updateStatus(client, slot.id, "reserved");
+  await waitingListRepository.markNotified(client, entry.id, slot.id, OFFER_MINUTES);
+  return slot.id;
+}
+
+module.exports = { matchSlot, matchEntry, OFFER_MINUTES, CLINIC_TIMEZONE };

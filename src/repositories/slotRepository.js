@@ -46,16 +46,6 @@ async function listAvailableByDoctor(doctorId, date) {
   return query(slotSelect(where), params);
 }
 
-async function createSlot({ doctorId, date, startTime, endTime, status = "available" }) {
-  const rows = await query(
-    `insert into slots (doctor_id, date, start_time, end_time, status)
-     values ($1, $2, $3, $4, $5)
-     returning id`,
-    [doctorId, date, startTime, endTime, status],
-  );
-  return findDetailedById(rows[0].id);
-}
-
 async function findDetailedById(id) {
   const rows = await query(slotSelect("where s.id = $1"), [id]);
   return rows[0] || null;
@@ -74,7 +64,7 @@ async function updateStatus(client, slotId, status) {
 }
 
 // CT-06: khóa slot kèm thông tin cần để ghép nối (chuyên khoa, khung giờ, còn ở tương lai không).
-async function findForMatching(client, slotId) {
+async function findForMatching(client, slotId, timezone) {
   const result = await client.query(
     `select
        s.id,
@@ -84,14 +74,100 @@ async function findForMatching(client, slotId) {
        to_char(s.date, 'YYYY-MM-DD') as date,
        s.start_time::text as start_time,
        s.end_time::text as end_time,
-       (s.date + s.start_time) > localtimestamp as is_future
+       (s.date + s.start_time) > (now() at time zone $2) as is_future
      from slots s
      join doctors d on d.id = s.doctor_id
      where s.id = $1
      for update of s`,
+    [slotId, timezone],
+  );
+  return result.rows[0] || null;
+}
+
+// T031: slot trống sớm nhất phù hợp với một lượt chờ (cùng chuyên khoa, đúng bác sĩ nếu
+// chỉ định, còn ở tương lai, không trùng giờ với lịch/đề xuất khác của bệnh nhân).
+// SKIP LOCKED: slot đang được giao dịch khác xử lý thì bỏ qua.
+async function findAvailableForEntry(client, entry, timezone) {
+  const result = await client.query(
+    `select s.id
+     from slots s
+     join doctors d on d.id = s.doctor_id
+     where s.status = 'available'
+       and d.specialization_id = $1
+       and ($2::boolean or s.doctor_id = $3::int)
+       and (s.date + s.start_time) > (now() at time zone $5)
+       and not exists (
+         select 1
+         from appointments a
+         join slots s2 on s2.id = a.slot_id
+         where a.patient_id = $4
+           and a.status in ('booked', 'confirmed')
+           and s2.date = s.date
+           and s2.start_time < s.end_time
+           and s2.end_time > s.start_time
+       )
+       and not exists (
+         select 1
+         from waiting_list o
+         join slots s3 on s3.id = o.reserved_slot_id
+         where o.patient_id = $4
+           and o.status = 'notified'
+           and s3.date = s.date
+           and s3.start_time < s.end_time
+           and s3.end_time > s.start_time
+       )
+     order by s.date, s.start_time, (s.doctor_id is not distinct from $3::int) desc, s.id
+     limit 1
+     for update of s skip locked`,
+    [entry.specialization_id, entry.any_doctor, entry.doctor_id, entry.patient_id, timezone],
+  );
+  return result.rows[0] || null;
+}
+
+// T035: khóa dòng bác sĩ để tuần tự hóa việc tạo/đổi giờ slot của cùng một bác sĩ.
+async function lockDoctor(client, doctorId) {
+  const result = await client.query("select id from doctors where id = $1 for update", [doctorId]);
+  return result.rows[0] || null;
+}
+
+// T035: slot khác của cùng bác sĩ chồng thời gian trong cùng ngày.
+async function findOverlapping(client, { doctorId, date, startTime, endTime, excludeId = null }) {
+  const result = await client.query(
+    `select id, to_char(start_time, 'HH24:MI') as "startTime", to_char(end_time, 'HH24:MI') as "endTime"
+     from slots
+     where doctor_id = $1
+       and date = $2::date
+       and start_time < $4::time
+       and end_time > $3::time
+       and ($5::int is null or id <> $5::int)
+     limit 1`,
+    [doctorId, date, startTime, endTime, excludeId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findById(client, slotId) {
+  const result = await client.query(
+    `select id, doctor_id, to_char(date, 'YYYY-MM-DD') as date,
+            start_time::text as start_time, end_time::text as end_time
+     from slots where id = $1`,
     [slotId],
   );
   return result.rows[0] || null;
+}
+
+async function insertSlot(client, { doctorId, date, startTime, endTime }) {
+  const result = await client.query(
+    `insert into slots (doctor_id, date, start_time, end_time, status)
+     values ($1, $2, $3, $4, 'available')
+     returning id`,
+    [doctorId, date, startTime, endTime],
+  );
+  return result.rows[0];
+}
+
+async function updateTimes(client, { id, startTime, endTime }) {
+  await client.query("update slots set start_time = $2, end_time = $3 where id = $1", [id, startTime, endTime]);
 }
 
 // BR-WL-06, BR-WL-07: trả slot đang tạm giữ về available (chỉ khi slot đang 'reserved').
@@ -102,30 +178,20 @@ async function releaseReserved(client, slotId) {
   );
 }
 
-async function updateSlot({ id, startTime, endTime, status }) {
-  const rows = await query(
-    `update slots
-     set
-       start_time = coalesce($2, start_time),
-       end_time = coalesce($3, end_time),
-       status = coalesce($4, status)
-     where id = $1
-     returning id`,
-    [id, startTime || null, endTime || null, status || null],
-  );
-  return rows[0] ? findDetailedById(rows[0].id) : null;
-}
-
 module.exports = {
   slotSelect,
   listAvailable,
   listAllUpcoming,
   listAvailableByDoctor,
-  createSlot,
   findDetailedById,
   findForUpdate,
   updateStatus,
   releaseReserved,
   findForMatching,
-  updateSlot,
+  findAvailableForEntry,
+  lockDoctor,
+  findOverlapping,
+  findById,
+  insertSlot,
+  updateTimes,
 };

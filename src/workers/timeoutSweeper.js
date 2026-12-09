@@ -13,6 +13,9 @@ function startTimeoutSweeper({ intervalMs = Number(process.env.SWEEP_INTERVAL_MS
     try {
       const expired = await waitingListService.expireOverdueOffers();
       if (expired > 0) console.log(`Đã thu hồi ${expired} đề xuất quá hạn`);
+      // T031: lượt chờ còn sót mà đã có slot trống phù hợp.
+      const matched = await waitingListService.matchPendingEntries();
+      if (matched > 0) console.log(`Đã đề xuất slot cho ${matched} lượt chờ`);
     } catch (error) {
       console.error("Lỗi khi quét đề xuất quá hạn:", error);
     } finally {
@@ -22,6 +25,7 @@ function startTimeoutSweeper({ intervalMs = Number(process.env.SWEEP_INTERVAL_MS
 
   const timer = setInterval(tick, intervalMs);
   timer.unref();
+  tick(); // quét ngay khi khởi động
   return timer;
 }
 

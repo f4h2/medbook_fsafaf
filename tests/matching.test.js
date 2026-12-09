@@ -41,11 +41,10 @@ async function join(userId, payload = {}) {
   return body.data;
 }
 
-/** Tạo slot trống "thật": một bệnh nhân đặt rồi hủy lịch (AC-02.1 "slot vừa được giải phóng"). */
+/** Slot vừa được giải phóng do người đã đặt hủy lịch (AC-02.1). */
 async function freeSlotByCancellation(slotId) {
-  const booked = await call("POST", "/appointments", NAM, { slotId });
-  assert.equal(booked.response.status, 201, JSON.stringify(booked.body));
-  const cancelled = await call("POST", `/appointments/${booked.body.data.id}/cancel`, NAM, {});
+  const { appointmentId, userId } = occupied.get(slotId);
+  const cancelled = await call("POST", `/appointments/${appointmentId}/cancel`, userId, {});
   assert.equal(cancelled.response.status, 200, JSON.stringify(cancelled.body));
 }
 
@@ -74,8 +73,21 @@ test.before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
+const occupied = new Map(); // slotId -> { appointmentId, userId }
+
 test.beforeEach(async () => {
   await migrateAndSeed({ reset: true });
+  // Given: Tim mạch đã kín lịch — 2 slot ngày mai có người đặt, slot hôm nay bị chặn.
+  await pool.query("update slots set status = 'unavailable' where id = 1");
+  occupied.clear();
+  for (const [slotId, userId] of [
+    [SLOT_DR1_TOMORROW, NAM],
+    [SLOT_DR4_TOMORROW, HUY],
+  ]) {
+    const booked = await call("POST", "/appointments", userId, { slotId });
+    assert.equal(booked.response.status, 201, JSON.stringify(booked.body));
+    occupied.set(slotId, { appointmentId: booked.body.data.id, userId });
+  }
 });
 
 test.after(async () => {
@@ -171,7 +183,8 @@ test("CT-06: staff tạo slot mới hoặc mở lại slot cũng kích hoạt gh
   assert.equal((await entry(an.id)).reserved_slot_id, created.body.data.id);
 
   const linh = await join(LINH);
-  await call("PUT", `/slots/${SLOT_DR4_TOMORROW}`, STAFF, { status: "booked" });
+  // Slot 8 bị chặn (không còn lịch hẹn) rồi được mở lại.
+  await pool.query("update appointments set status = 'cancelled' where slot_id = $1", [SLOT_DR4_TOMORROW]);
   const reopened = await call("PUT", `/slots/${SLOT_DR4_TOMORROW}`, STAFF, { status: "available" });
   assert.equal(reopened.response.status, 200);
   assert.equal(reopened.body.data.status, "reserved");
@@ -192,17 +205,44 @@ test("US-05: slot đã qua giờ không được ghép", async () => {
 
 test("US-11 (đồng thời): 2 slot cùng trống một lúc, 1 người chờ -> chỉ 1 slot được tạm giữ", async () => {
   const an = await join(AN);
-  const first = await call("POST", "/appointments", NAM, { slotId: SLOT_DR1_TOMORROW });
-  const second = await call("POST", "/appointments", HUY, { slotId: SLOT_DR4_TOMORROW });
 
   await Promise.all([
-    call("POST", `/appointments/${first.body.data.id}/cancel`, NAM, {}),
-    call("POST", `/appointments/${second.body.data.id}/cancel`, HUY, {}),
+    freeSlotByCancellation(SLOT_DR1_TOMORROW),
+    freeSlotByCancellation(SLOT_DR4_TOMORROW),
   ]);
 
   const statuses = [await slotStatus(SLOT_DR1_TOMORROW), await slotStatus(SLOT_DR4_TOMORROW)].sort();
   assert.deepEqual(statuses, ["available", "reserved"]);
   assert.equal((await entry(an.id)).status, "notified");
+});
+
+// ───────────── T031: ghép theo lượt chờ ─────────────
+
+test("T031: đăng ký chờ khi bác sĩ còn slot trống -> được đề xuất ngay slot sớm nhất", async () => {
+  // Da liễu (bác sĩ 2) còn slot 5 ngày mai; slot 4 hôm nay có thể đã qua giờ nên chặn đi.
+  await pool.query("update slots set status = 'unavailable' where id = 4");
+  const { body } = await call("POST", "/waiting-list", AN, { specializationId: 2 });
+  assert.equal(body.data.status, "notified");
+  assert.equal(body.data.reservedSlotId, 5);
+  assert.equal(await slotStatus(5), "reserved");
+});
+
+test("T031: chỉ định bác sĩ thì chỉ được đề xuất slot của đúng bác sĩ đó", async () => {
+  // Tim mạch kín: chỉ định bác sĩ 1 thì vẫn chờ dù bác sĩ khác khoa còn slot.
+  const an = await join(AN, { anyDoctor: false, doctorId: 1 });
+  assert.equal((await entry(an.id)).status, "waiting");
+});
+
+test("T031: sweeper ghép các lượt chờ còn sót theo thứ tự urgent → FIFO", async () => {
+  const an = await join(AN);
+  const linh = await join(STAFF, { patientId: 2, priority: "urgent" });
+  // Slot trống xuất hiện mà không qua luồng ghép (ví dụ dữ liệu cũ trước khi nâng cấp).
+  await pool.query("update appointments set status = 'cancelled' where slot_id = $1", [SLOT_DR4_TOMORROW]);
+  await pool.query("update slots set status = 'available' where id = $1", [SLOT_DR4_TOMORROW]);
+
+  assert.equal(await waitingListService.matchPendingEntries(), 1);
+  assert.equal((await entry(linh.id)).reserved_slot_id, SLOT_DR4_TOMORROW);
+  assert.equal((await entry(an.id)).status, "waiting");
 });
 
 // ───────────── CT-05: trạng thái slot ─────────────
@@ -217,7 +257,7 @@ test("CT-05: slot reserved không hiện công khai và không đặt trực ti�
   const direct = await call("POST", "/appointments", LINH, { slotId: SLOT_DR1_TOMORROW });
   assert.equal(direct.response.status, 409);
 
-  const manual = await call("PUT", `/slots/${SLOT_DR4_TOMORROW}`, STAFF, { status: "reserved" });
+  const manual = await call("PUT", `/slots/${SLOT_DR1_TOMORROW}`, STAFF, { status: "reserved" });
   assert.equal(manual.response.status, 400);
 });
 
@@ -233,6 +273,62 @@ test("CT-03: bệnh nhân thấy đề xuất kèm khung giờ, bác sĩ và th�
   assert.equal(offer.offerStartTime, "09:00");
   assert.equal(offer.offerDoctorName, "BS. Phạm Mạnh Hùng");
   assert.ok(offer.expiresInSeconds > 890 && offer.expiresInSeconds <= 900);
+});
+
+test("CT-05: khởi động lại server (seed chạy lại) không xóa slot đang tạm giữ; vẫn chấp nhận được", async () => {
+  const an = await join(AN);
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+  await call("PUT", `/slots/${SLOT_DR4_TOMORROW}`, STAFF, { status: "unavailable" });
+
+  await migrateAndSeed(); // như lúc server khởi động: không reset dữ liệu
+
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
+  const accepted = await call("POST", `/waiting-list/${an.id}/accept`, AN, {});
+  assert.equal(accepted.response.status, 200);
+});
+
+// ───────────── T035: chặn slot trùng giờ ─────────────
+
+test("T035: không tạo được slot trùng giờ với slot khác của cùng bác sĩ", async () => {
+  const day = await tomorrow();
+  const exact = await call("POST", "/slots", STAFF, { doctorId: 1, date: day, startTime: "09:00", endTime: "09:30" });
+  assert.equal(exact.response.status, 409);
+  assert.equal(exact.body.code, "SLOT_OVERLAP");
+  assert.equal(exact.body.error, "Bác sĩ đã có khung giờ trùng thời gian này (09:00–09:30)");
+
+  const partial = await call("POST", "/slots", STAFF, { doctorId: 1, date: day, startTime: "09:15", endTime: "09:45" });
+  assert.equal(partial.response.status, 409);
+
+  const adjacent = await call("POST", "/slots", STAFF, { doctorId: 1, date: day, startTime: "09:30", endTime: "10:00" });
+  assert.equal(adjacent.response.status, 201, "nối tiếp ngay sau thì không tính là trùng");
+
+  const otherDoctor = await call("POST", "/slots", STAFF, { doctorId: 4, date: day, startTime: "09:00", endTime: "09:30" });
+  assert.equal(otherDoctor.response.status, 201, "bác sĩ khác cùng giờ thì được");
+
+  const backwards = await call("POST", "/slots", STAFF, { doctorId: 1, date: day, startTime: "11:00", endTime: "10:30" });
+  assert.equal(backwards.response.status, 400);
+});
+
+test("T035 (đồng thời): bấm 'Thêm khung giờ' 5 lần cùng lúc chỉ tạo đúng 1 slot", async () => {
+  const day = await tomorrow();
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      call("POST", "/slots", STAFF, { doctorId: 2, date: day, startTime: "14:00", endTime: "14:30" }),
+    ),
+  );
+  assert.deepEqual(results.map((item) => item.response.status).sort(), [201, 409, 409, 409, 409]);
+});
+
+test("T035: đổi giờ slot sang khung đang có slot khác của cùng bác sĩ bị chặn", async () => {
+  const moved = await call("PUT", `/slots/${SLOT_DR1_TOMORROW}`, STAFF, { startTime: "10:00", endTime: "10:30" });
+  assert.equal(moved.response.status, 200);
+  assert.equal(moved.body.data.startTime, "10:00");
+
+  const created = await call("POST", "/slots", STAFF, {
+    doctorId: 1, date: await tomorrow(), startTime: "11:00", endTime: "11:30",
+  });
+  const clash = await call("PUT", `/slots/${created.body.data.id}`, STAFF, { startTime: "10:15", endTime: "10:45" });
+  assert.equal(clash.response.status, 409);
 });
 
 // ───────────── CT-07: chấp nhận / từ chối (AC-03.1, 03.2, 03.5) ─────────────

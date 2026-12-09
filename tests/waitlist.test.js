@@ -45,6 +45,8 @@ test.before(async () => {
 
 test.beforeEach(async () => {
   await migrateAndSeed({ reset: true });
+  // Given của AC-01.1: chuyên khoa đã hết slot trống (nếu còn, T031 sẽ đề xuất ngay).
+  await pool.query("update slots set status = 'unavailable' where status = 'available'");
 });
 
 test.after(async () => {

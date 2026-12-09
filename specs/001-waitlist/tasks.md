@@ -89,7 +89,16 @@ Thứ tự đề xuất: CT-01 → (CT-02, CT-03, CT-04, CT-10 song song) → CT
 - [x] T029 CT-11 (phần tối thiểu): giao diện bệnh nhân hiện đề xuất kèm đếm ngược và nút Chấp nhận / Từ chối; giao diện staff hiện trạng thái `reserved`/`unavailable` và nút "Hủy slot (bác sĩ bận)"
 - [x] T030 Test theo AC cho T021–T028 (gồm test đồng thời chấp nhận đề xuất); chạy `npm test`, `npm run lint`
 
-## Phase 6+: Ngoài phạm vi
+## Phase 6: Sửa sau khi chạy thử trên giao diện (09/12/2026)
+
+- [x] T031 Ghép theo lượt chờ: khi đăng ký chờ (và khi lượt được hoàn trả ở CT-09) mà chuyên khoa/bác sĩ còn slot trống phù hợp thì đề xuất ngay slot sớm nhất (`domain/slotMatching.matchEntry`); sweeper mỗi 60 giây cũng quét các lượt `waiting` còn sót theo thứ tự BR-WL-03. Lý do: người dùng chạy thử thấy bệnh nhân nằm chờ trong khi bác sĩ vẫn còn slot trống.
+- [x] T032 Múi giờ phòng khám: kiểm tra "slot còn ở tương lai" theo `CLINIC_TIMEZONE` (mặc định `Asia/Ho_Chi_Minh`) thay vì giờ UTC của DB.
+- [x] T033 Thông báo đề xuất (US-03 Web Banner; US-12 ở mức trình duyệt đang mở): giao diện bệnh nhân tự kiểm tra mỗi 15 giây; có đề xuất mới thì hiện banner cố định đầu trang kèm đếm ngược và nút "Có, nhận lịch" / "Không", kèm thông báo trình duyệt nếu người dùng cho phép. Không dùng Web Push server/SMS (US-12 server push, US-13 ngoài phạm vi).
+- [x] T034 Màn hình lễ tân: ẩn lịch đã hủy (có ô "Hiện lịch đã hủy"); thêm khung "Danh sách chờ" (US-08: xem theo thứ tự xét, hủy hộ); tự làm mới mỗi 15 giây.
+
+- [x] T035 Chặn slot trùng giờ: một bác sĩ không được có hai slot chồng thời gian trong cùng ngày (tạo mới hoặc đổi giờ) → 409 "Bác sĩ đã có khung giờ trùng thời gian này"; giờ kết thúc phải sau giờ bắt đầu → 400. Kiểm tra trong transaction có khóa dòng bác sĩ (`SELECT ... FOR UPDATE`) để hai yêu cầu đồng thời không cùng lọt. Lý do: chạy thử phát hiện lễ tân bấm "Thêm khung giờ" nhiều lần tạo ra 3–5 slot giống hệt nhau, khiến ghép nối có thể đẩy hai bệnh nhân vào cùng một giờ. (Lỗi có sẵn từ codebase gốc.) Chưa thêm exclusion constraint ở DB vì cần extension `btree_gist` và dữ liệu demo đang có bản trùng — [CẦN XÁC NHẬN].
+
+## Phase 7+: Ngoài phạm vi
 
 - US-12 – US-14 (Web Push, SMS/Zalo, đặt cọc) bị loại theo PrioritizedBacklog.
 

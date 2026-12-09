@@ -110,6 +110,8 @@ Bệnh nhân đăng ký vào danh sách chờ theo chuyên khoa; mặc định c
 - **Lưu mã nhân viên tạo (AC-01.4)** — đã chốt khi làm CT-02: thêm cột `created_by → users(id)`; staff gửi `patientId` trong body khi đăng ký hộ. (Trước đây là [CẦN XÁC NHẬN] vì DDL của BP không có cột này.)
 - **Service gọi Service** — đề xuất khi làm CT-06: BP cho `appointmentService` gọi `waitingListService.matchWaitingListForSlot()`, trái constitution III. Thay bằng module miền `src/domain/slotMatching.js` (không phải service, không mở transaction, chỉ gọi Repository, nhận `client` của transaction nơi gọi). Các service cùng dùng module này nên không có phụ thuộc vòng. [CẦN XÁC NHẬN] Architect duyệt cách tách này.
 - [CẦN XÁC NHẬN] **Slot trong quá khứ (R-01)**: chỉ ghép slot có `date + start_time` sau thời điểm hiện tại; chưa đặt ngưỡng "quá cận giờ".
+- **Ghép ngay khi đăng ký nếu còn slot trống** — người dùng (PO nhóm) yêu cầu ngày 09/12/2026 sau khi chạy thử: AC-01.1 giả định chuyên khoa đã hết slot, nhưng nếu còn slot phù hợp thì đề xuất ngay slot sớm nhất thay vì để bệnh nhân nằm chờ.
+- **Múi giờ**: "slot trong tương lai" tính theo giờ phòng khám `Asia/Ho_Chi_Minh`.
 - [CẦN XÁC NHẬN] **Slot mới tạo**: staff tạo slot mới cũng được coi là "slot trống phát sinh" và kích hoạt ghép nối (BP SC-1).
 - **Endpoint staff xem danh sách** — đã chốt khi làm CT-10: dùng `GET /api/waiting-list` như IA (US-08).
 - [CẦN XÁC NHẬN] **Hủy lượt của người khác**: trả 404 thay vì 403 để không lộ sự tồn tại của lượt chờ (R-08 IDOR). Người trả lời: Security/BA.
