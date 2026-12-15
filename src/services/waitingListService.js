@@ -7,6 +7,7 @@ const appointmentRepository = require("../repositories/appointmentRepository");
 const { matchSlot, matchEntry } = require("../domain/slotMatching");
 const { toInt, required } = require("../utils/validate");
 const { httpError } = require("../errors");
+const { CLINIC_TIMEZONE } = require("../config");
 
 const ACTIVE_WAITING_UNIQUE_INDEX = "uq_patient_active_waiting";
 const PG_UNIQUE_VIOLATION = "23505";
@@ -24,6 +25,19 @@ function isActiveWaitingDuplicate(error) {
   return error && error.code === PG_UNIQUE_VIOLATION && error.constraint === ACTIVE_WAITING_UNIQUE_INDEX;
 }
 
+// T039: ngày bệnh nhân muốn khám — bắt buộc, đúng định dạng YYYY-MM-DD, không ở quá khứ
+// (theo ngày hiện tại của phòng khám).
+function parseDesiredDate(value) {
+  const text = required(value, "desiredDate");
+  const parsed = typeof text === "string" && /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
+    throw httpError(400, "desiredDate không hợp lệ, cần dạng YYYY-MM-DD");
+  }
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: CLINIC_TIMEZONE }).format(new Date());
+  if (text < today) throw httpError(400, "Ngày muốn khám không được ở quá khứ");
+  return text;
+}
+
 function parsePositiveId(value, name) {
   const id = toInt(required(value, name));
   if (!id || id <= 0 || String(id) !== String(value).trim()) {
@@ -33,10 +47,16 @@ function parsePositiveId(value, name) {
 }
 
 // Xác định bệnh nhân và mức ưu tiên theo vai trò người gọi.
-// - Bệnh nhân (AC-01.1): chỉ đăng ký cho chính mình, luôn 'normal' (SEC 1.2).
+// - Bệnh nhân (AC-01.1, AC-01.7): chỉ đăng ký cho chính mình, luôn 'normal'; tự gửi 'urgent' thì
+//   bị từ chối 403 (BR-WL-13, SEC 1.2).
 // - Staff (AC-01.4, CT-02): đăng ký hộ qua patientId, được chọn 'normal' hoặc 'urgent'.
 async function resolveRegistrant(user, { patientId, priority }) {
   if (user.role !== "staff") {
+    const requested = priority === undefined || priority === null ? "normal" : priority;
+    if (!PRIORITIES.includes(requested)) throw httpError(400, "priority phải là normal hoặc urgent");
+    if (requested === "urgent") {
+      throw httpError(403, "Chỉ nhân viên y tế mới được đăng ký ca khẩn cấp (urgent)", "URGENT_NOT_ALLOWED");
+    }
     return { patientId: user.patientId, priority: "normal" };
   }
 
@@ -51,8 +71,8 @@ async function resolveRegistrant(user, { patientId, priority }) {
   return { patientId: normalizedPatientId, priority: normalizedPriority };
 }
 
-// US-01, US-02, US-07; AC-01.1, AC-01.2, AC-01.3, AC-01.4; BR-WL-01, BR-WL-02.
-async function registerWaitingList(user, { patientId, specializationId, doctorId, anyDoctor, priority }) {
+// US-01, US-02, US-07; AC-01.1, AC-01.2, AC-01.3, AC-01.4; BR-WL-01, BR-WL-02, BR-WL-11, BR-WL-12, BR-WL-13.
+async function registerWaitingList(user, { patientId, specializationId, doctorId, anyDoctor, priority, desiredDate }) {
   const normalizedSpecializationId = parsePositiveId(specializationId, "specializationId");
 
   // BR-WL-02: mặc định chấp nhận bất kỳ bác sĩ nào cùng chuyên khoa.
@@ -62,6 +82,7 @@ async function registerWaitingList(user, { patientId, specializationId, doctorId
   const normalizedAnyDoctor = anyDoctor === false ? false : true;
 
   const registrant = await resolveRegistrant(user, { patientId, priority });
+  const normalizedDesiredDate = parseDesiredDate(desiredDate);
 
   const specialization = await doctorRepository.findSpecializationById(normalizedSpecializationId);
   if (!specialization) throw httpError(404, "Không tìm thấy chuyên khoa");
@@ -80,6 +101,25 @@ async function registerWaitingList(user, { patientId, specializationId, doctorId
     }
   }
 
+  // BR-WL-12: còn slot trống phù hợp trong ngày muốn khám thì phải đặt lịch trực tiếp, không đăng ký chờ.
+  const hasFreeSlot = await slotRepository.existsAvailableForEntry(
+    {
+      specialization_id: normalizedSpecializationId,
+      any_doctor: normalizedAnyDoctor,
+      doctor_id: normalizedDoctorId,
+      patient_id: registrant.patientId,
+      desired_date: normalizedDesiredDate,
+    },
+    CLINIC_TIMEZONE,
+  );
+  if (hasFreeSlot) {
+    throw httpError(
+      409,
+      "Vẫn còn slot trống phù hợp trong ngày muốn khám, vui lòng đặt lịch trực tiếp",
+      "SLOTS_AVAILABLE",
+    );
+  }
+
   let created;
   try {
     created = await waitingListRepository.create({
@@ -88,6 +128,7 @@ async function registerWaitingList(user, { patientId, specializationId, doctorId
       doctorId: normalizedDoctorId,
       anyDoctor: normalizedAnyDoctor,
       priority: registrant.priority,
+      desiredDate: normalizedDesiredDate,
       createdBy: user.id,
     });
   } catch (error) {
@@ -102,7 +143,8 @@ async function registerWaitingList(user, { patientId, specializationId, doctorId
     throw error;
   }
 
-  // T031: còn slot trống phù hợp thì đề xuất ngay.
+  // T031: lớp bảo vệ cho trường hợp slot vừa trống giữa lúc kiểm tra và lúc tạo lượt chờ (đua nhau).
+  // Bình thường BR-WL-12 đã chặn nên không có slot để đề xuất ở đây.
   await withTransaction((client) => matchEntry(client, created.id));
 
   const entry = await waitingListRepository.findDetailedById(created.id);
@@ -203,12 +245,17 @@ function offerNotAvailable() {
 }
 
 // CT-07: AC-03.1, AC-03.5 — chấp nhận đề xuất.
+// T036: staff được chấp nhận hộ bệnh nhân (ví dụ đã xác nhận qua điện thoại).
 async function acceptOffer(user, id, { type } = {}) {
   const entryId = parsePositiveId(id, "id");
   const normalizedType = type === "online" ? "online" : "in_person";
 
   const appointmentId = await withTransaction(async (client) => {
-    const entry = await lockOwnEntry(client, user, entryId);
+    const entry =
+      user.role === "staff"
+        ? await waitingListRepository.findForUpdate(client, entryId)
+        : await lockOwnEntry(client, user, entryId);
+    if (!entry) throw httpError(404, "Không tìm thấy lượt chờ");
     if (entry.status !== "notified" || !entry.offer_valid || !entry.reserved_slot_id) {
       throw offerNotAvailable();
     }
@@ -223,7 +270,7 @@ async function acceptOffer(user, id, { type } = {}) {
       type: normalizedType,
     });
     await slotRepository.updateStatus(client, slot.id, "booked");
-    await waitingListRepository.updateStatus(client, entryId, "accepted");
+    await waitingListRepository.markAccepted(client, entryId, user.id);
     return appointment.id;
   });
 
@@ -277,8 +324,14 @@ async function expireOverdueOffers() {
   }
 }
 
+// R9: đóng các lượt 'waiting' đã qua ngày muốn khám. Trả về số lượt đã đóng.
+async function expireStaleWaitingEntries() {
+  return waitingListRepository.expireStaleWaiting();
+}
+
 module.exports = {
   acceptOffer,
+  expireStaleWaitingEntries,
   declineOffer,
   expireOverdueOffers,
   matchPendingEntries,

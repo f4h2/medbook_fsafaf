@@ -718,7 +718,7 @@ Lỗi 4xx là **lỗi của người dùng** (nhập thiếu, sai quyền, đặ
 | `GET` | `/api/waiting-list/my` | **patient** | `waitingList.routes` → `waitingListService` → `waitingListRepository` (CT-03) |
 | `GET` | `/api/waiting-list` | **staff** | `waitingList.routes` → `waitingListService` → `waitingListRepository` (CT-10) |
 | `DELETE` | `/api/waiting-list/:id` | **patient, staff** | `waitingList.routes` → `waitingListService` → `waitingListRepository` + `slotRepository` + `domain/slotMatching` (transaction + `FOR UPDATE`, CT-04) |
-| `POST` | `/api/waiting-list/:id/accept` | **patient** | `waitingList.routes` → `waitingListService` → `waitingListRepository` + `slotRepository` + `appointmentRepository` (CT-07) |
+| `POST` | `/api/waiting-list/:id/accept` | **patient, staff** | `waitingList.routes` → `waitingListService` → `waitingListRepository` + `slotRepository` + `appointmentRepository` (CT-07) |
 | `POST` | `/api/waiting-list/:id/decline` | **patient** | `waitingList.routes` → `waitingListService` → `domain/slotMatching` (CT-07) |
 | — | `workers/timeoutSweeper` (60 giây) | hệ thống | `waitingListService.expireOverdueOffers` → `domain/slotMatching` (CT-08) |
 

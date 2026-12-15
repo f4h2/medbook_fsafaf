@@ -63,8 +63,8 @@ async function updateStatus(client, slotId, status) {
   await client.query("update slots set status = $2 where id = $1", [slotId, status]);
 }
 
-// CT-06: khóa slot kèm thông tin cần để ghép nối (chuyên khoa, khung giờ, còn ở tương lai không).
-async function findForMatching(client, slotId, timezone) {
+// CT-06: khóa slot kèm thông tin cần để ghép nối (chuyên khoa, khung giờ, còn đủ thời gian tới giờ khám không).
+async function findForMatching(client, slotId, timezone, minLeadMinutes) {
   const result = await client.query(
     `select
        s.id,
@@ -74,28 +74,25 @@ async function findForMatching(client, slotId, timezone) {
        to_char(s.date, 'YYYY-MM-DD') as date,
        s.start_time::text as start_time,
        s.end_time::text as end_time,
-       (s.date + s.start_time) > (now() at time zone $2) as is_future
+       (s.date + s.start_time) >= (now() at time zone $2) + make_interval(mins => $3) as has_lead_time
      from slots s
      join doctors d on d.id = s.doctor_id
      where s.id = $1
      for update of s`,
-    [slotId, timezone],
+    [slotId, timezone, minLeadMinutes],
   );
   return result.rows[0] || null;
 }
 
 // T031: slot trống sớm nhất phù hợp với một lượt chờ (cùng chuyên khoa, đúng bác sĩ nếu
-// chỉ định, còn ở tương lai, không trùng giờ với lịch/đề xuất khác của bệnh nhân).
+// chỉ định, đúng ngày muốn khám, còn đủ thời gian tới giờ khám, không trùng giờ với lịch/đề xuất khác của bệnh nhân).
 // SKIP LOCKED: slot đang được giao dịch khác xử lý thì bỏ qua.
-async function findAvailableForEntry(client, entry, timezone) {
-  const result = await client.query(
-    `select s.id
-     from slots s
-     join doctors d on d.id = s.doctor_id
+const ENTRY_SLOT_FILTER = `
      where s.status = 'available'
        and d.specialization_id = $1
        and ($2::boolean or s.doctor_id = $3::int)
-       and (s.date + s.start_time) > (now() at time zone $5)
+       and ($7::date is null or s.date = $7::date)
+       and (s.date + s.start_time) >= (now() at time zone $5) + make_interval(mins => $6)
        and not exists (
          select 1
          from appointments a
@@ -115,13 +112,47 @@ async function findAvailableForEntry(client, entry, timezone) {
            and s3.date = s.date
            and s3.start_time < s.end_time
            and s3.end_time > s.start_time
-       )
+       )`;
+
+function entrySlotParams(entry, timezone, minLeadMinutes) {
+  return [
+    entry.specialization_id,
+    entry.any_doctor,
+    entry.doctor_id,
+    entry.patient_id,
+    timezone,
+    minLeadMinutes,
+    entry.desired_date,
+  ];
+}
+
+async function findAvailableForEntry(client, entry, timezone, minLeadMinutes) {
+  const result = await client.query(
+    `select s.id
+     from slots s
+     join doctors d on d.id = s.doctor_id
+     ${ENTRY_SLOT_FILTER}
      order by s.date, s.start_time, (s.doctor_id is not distinct from $3::int) desc, s.id
      limit 1
      for update of s skip locked`,
-    [entry.specialization_id, entry.any_doctor, entry.doctor_id, entry.patient_id, timezone],
+    entrySlotParams(entry, timezone, minLeadMinutes),
   );
   return result.rows[0] || null;
+}
+
+// BR-WL-12 (week4 BR-14): còn slot `available` chưa qua giờ trong ngày muốn khám thì không
+// cho đăng ký chờ. Chỉ đọc, không khóa dòng; dùng cùng bộ lọc với ghép nối nhưng không có đệm 30 phút
+// (slot chưa bắt đầu là bệnh nhân còn đặt trực tiếp được).
+async function existsAvailableForEntry(entry, timezone) {
+  const rows = await query(
+    `select 1
+     from slots s
+     join doctors d on d.id = s.doctor_id
+     ${ENTRY_SLOT_FILTER}
+     limit 1`,
+    entrySlotParams(entry, timezone, 0),
+  );
+  return rows.length > 0;
 }
 
 // T035: khóa dòng bác sĩ để tuần tự hóa việc tạo/đổi giờ slot của cùng một bác sĩ.
@@ -189,6 +220,7 @@ module.exports = {
   releaseReserved,
   findForMatching,
   findAvailableForEntry,
+  existsAvailableForEntry,
   lockDoctor,
   findOverlapping,
   findById,

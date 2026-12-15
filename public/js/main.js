@@ -17,7 +17,9 @@ import {
 import {
   createSlot,
   loadManageSlots,
+  bindStaffWaitForm,
   loadStaffWaitingList,
+  renderStaffWaitForm,
   renderStaffWaitingFilter,
   renderSlotDoctorOptions,
   loadStaffAppointments,
@@ -111,7 +113,10 @@ async function loadAfterLogin() {
   }
   await loadSpecializations();
   if (state.user.role === "patient") renderWaitingForm();
-  else renderStaffWaitingFilter();
+  else {
+    renderStaffWaitingFilter();
+    await renderStaffWaitForm();
+  }
   await loadDoctors();
   renderSlotDoctorOptions();
   await loadAll();
@@ -177,6 +182,7 @@ function bindEvents() {
   el("slotForm").addEventListener("submit", guard(createSlot));
 
   bindWaitingEvents(guard);
+  bindStaffWaitForm(guard);
   el("staffShowCancelled").addEventListener("change", guard(loadStaffAppointments));
   el("staffWaitingSpecialization").addEventListener("change", guard(loadStaffWaitingList));
   reloadButton("refreshStaffWaiting", loadStaffWaitingList);

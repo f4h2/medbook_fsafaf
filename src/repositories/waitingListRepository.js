@@ -27,7 +27,9 @@ function waitingListSelect(where = "", orderBy = "") {
       to_char(rs.start_time, 'HH24:MI') as "offerStartTime",
       to_char(rs.end_time, 'HH24:MI') as "offerEndTime",
       rd.name as "offerDoctorName",
+      to_char(w.desired_date, 'YYYY-MM-DD') as "desiredDate",
       w.created_by as "createdBy",
+      w.accepted_by as "acceptedBy",
       ${localTime("w.created_at")} as "createdAt"
     from waiting_list w
     join patients p on p.id = w.patient_id
@@ -40,12 +42,12 @@ function waitingListSelect(where = "", orderBy = "") {
   `;
 }
 
-async function create({ patientId, specializationId, doctorId, anyDoctor, priority, createdBy }) {
+async function create({ patientId, specializationId, doctorId, anyDoctor, priority, desiredDate, createdBy }) {
   const rows = await query(
-    `insert into waiting_list (patient_id, specialization_id, doctor_id, any_doctor, priority, status, created_by)
-     values ($1, $2, $3, $4, $5, 'waiting', $6)
+    `insert into waiting_list (patient_id, specialization_id, doctor_id, any_doctor, priority, status, desired_date, created_by)
+     values ($1, $2, $3, $4, $5, 'waiting', $6, $7)
      returning id`,
-    [patientId, specializationId, doctorId, anyDoctor, priority, createdBy],
+    [patientId, specializationId, doctorId, anyDoctor, priority, desiredDate, createdBy],
   );
   return rows[0];
 }
@@ -88,8 +90,17 @@ async function updateStatus(client, id, status) {
   );
 }
 
+// AC-03.1: đóng lượt chờ khi đề xuất được chấp nhận, ghi lại tài khoản đã bấm (T036).
+async function markAccepted(client, id, acceptedBy) {
+  await client.query(
+    "update waiting_list set status = 'accepted', accepted_by = $2, updated_at = now() where id = $1",
+    [id, acceptedBy],
+  );
+}
+
 // CT-06 / BR-WL-03, BR-WL-04: chọn ứng viên phù hợp nhất cho slot vừa trống.
-// - Cùng chuyên khoa, đang 'waiting', chấp nhận bác sĩ bất kỳ hoặc đúng bác sĩ của slot.
+// - Cùng chuyên khoa, đang 'waiting', chấp nhận bác sĩ bất kỳ hoặc đúng bác sĩ của slot,
+//   và slot đúng ngày bệnh nhân muốn khám (desired_date).
 // - Bỏ qua người có lịch booked/confirmed hoặc đề xuất đang mở trùng khung giờ (SCHEDULE_CONFLICT).
 // - Thứ tự: urgent trước -> FIFO created_at -> khớp đích danh bác sĩ.
 // - SKIP LOCKED: hai slot ghép đồng thời không chọn trùng một người.
@@ -100,6 +111,7 @@ async function findMatchCandidate(client, slot) {
      where w.specialization_id = $1::int
        and w.status = 'waiting'
        and (w.any_doctor or w.doctor_id = $2::int)
+       and (w.desired_date is null or w.desired_date = $3::date)
        and not exists (
          select 1
          from appointments a
@@ -172,7 +184,8 @@ async function restoreToWaiting(client, id) {
 // T031: khóa một lượt đang 'waiting' để ghép; đang bị giao dịch khác giữ thì bỏ qua.
 async function findWaitingForMatch(client, id) {
   const result = await client.query(
-    `select id, patient_id, specialization_id, doctor_id, any_doctor
+    `select id, patient_id, specialization_id, doctor_id, any_doctor,
+            to_char(desired_date, 'YYYY-MM-DD') as desired_date
      from waiting_list
      where id = $1 and status = 'waiting'
      for update skip locked`,
@@ -204,10 +217,29 @@ async function findOverdueForUpdate(client) {
   return result.rows[0] || null;
 }
 
+// R9 (review 16/12/2026): lượt 'waiting' có ngày muốn khám đã qua (theo giờ phòng khám) không còn
+// slot nào để ghép nên đóng thành 'expired', trả chỗ cho chỉ mục uq_patient_active_waiting.
+// Chỉ đóng lượt 'waiting': đề xuất đang mở ('notified') vẫn do hạn 15 phút quyết định. Lượt cũ
+// không có desired_date không bị đụng tới. Nếu lượt vừa được ghép ở giao dịch khác thì UPDATE
+// chờ khóa dòng rồi thấy status đã đổi nên bỏ qua.
+async function expireStaleWaiting() {
+  const rows = await query(
+    `update waiting_list
+     set status = 'expired', updated_at = now()
+     where status = 'waiting'
+       and desired_date is not null
+       and desired_date < (now() at time zone '${CLINIC_TIMEZONE}')::date
+     returning id`,
+  );
+  return rows.length;
+}
+
 module.exports = {
+  expireStaleWaiting,
   findWaitingForMatch,
   listWaitingIdsInPriorityOrder,
   findMatchCandidate,
+  markAccepted,
   markNotified,
   findNotifiedBySlotForUpdate,
   restoreToWaiting,

@@ -11,6 +11,8 @@ MOI=${MOI:-4300}
 PATIENT=1   # an@medbook.local   (Nguyễn Minh An, patientId 1)
 PATIENT2=3  # linh@medbook.local (Trần Hà Linh, patientId 2) - dùng để thử hủy lượt của người khác
 STAFF=2     # mai.staff@medbook.local
+DAY=$(date +%F)  # ngày muốn khám (bắt buộc, không ở quá khứ)
+TOMORROW=$(date -d '+1 day' +%F 2>/dev/null || date -v+1d +%F)  # slot mẫu "ngày mai" của Tim mạch còn trống
 
 call() { # call PORT METHOD PATH USER_ID [BODY]  -> in "HTTP mã | nội dung rút gọn"
   local port=$1 method=$2 path=$3 user=$4 body=$5 args=()
@@ -43,23 +45,29 @@ done
 echo "So sánh: bản gốc localhost:$GOC  vs  sau thay đổi localhost:$MOI"
 echo
 row "0. API cũ: danh sách chuyên khoa"  200 GET  /api/specializations "$PATIENT"
-row "AC-01.1 Đăng ký chờ Tim mạch"       201 POST /api/waiting-list "$PATIENT" '{"specializationId":1}'
-row "AC-01.3 Đăng ký trùng"              409 POST /api/waiting-list "$PATIENT" '{"specializationId":1}'
-row "AC-01.2 Chỉ định bác sĩ 2 (Da liễu)" 201 POST /api/waiting-list "$PATIENT" '{"specializationId":2,"anyDoctor":false,"doctorId":2}'
-row "AC-01.2 Thiếu doctorId"             400 POST /api/waiting-list "$PATIENT" '{"specializationId":3,"anyDoctor":false}'
-row "AC-01.2 Bác sĩ sai chuyên khoa"     400 POST /api/waiting-list "$PATIENT" '{"specializationId":3,"anyDoctor":false,"doctorId":2}'
-row "SEC 1.2 Bệnh nhân gửi urgent"       201 POST /api/waiting-list "$PATIENT" '{"specializationId":4,"priority":"urgent"}'
+row "AC-01.6 Còn slot trống thì từ chối"  409 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$TOMORROW'","specializationId":1}'
+# Từ đây cần chuyên khoa hết slot (BR-WL-12): nhân viên chặn mọi slot còn trống ở bản sau thay đổi.
+for id in 1 3 4 5 6 8 9 10 11 12; do
+  curl -s -o /dev/null -X PUT "localhost:$MOI/api/slots/$id" -H "Content-Type: application/json" -H "X-Demo-User-Id: $STAFF" -d '{"status":"unavailable"}'
+done
+row "AC-01.1 Đăng ký chờ Tim mạch"       201 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":1}'
+row "AC-01.3 Đăng ký trùng"              409 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":1}'
+row "AC-01.2 Chỉ định bác sĩ 2 (Da liễu)" 201 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":2,"anyDoctor":false,"doctorId":2}'
+row "AC-01.2 Thiếu doctorId"             400 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":3,"anyDoctor":false}'
+row "AC-01.2 Bác sĩ sai chuyên khoa"     400 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":3,"anyDoctor":false,"doctorId":2}'
+row "AC-01.7 Bệnh nhân gửi urgent"       403 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":4,"priority":"urgent"}'
+row "T039 Thiếu desiredDate"                400 POST /api/waiting-list "$PATIENT" '{"specializationId":1}'
 row "Thiếu specializationId"             400 POST /api/waiting-list "$PATIENT" '{}'
-row "Chuyên khoa không tồn tại"          404 POST /api/waiting-list "$PATIENT" '{"specializationId":999}'
-row "Không có tài khoản demo"            401 POST /api/waiting-list "" '{"specializationId":1}'
-row "AC-01.4 Staff đăng ký hộ urgent"    201 POST /api/waiting-list "$STAFF" '{"patientId":2,"specializationId":1,"priority":"urgent"}'
-row "AC-01.4 Staff thiếu patientId"      400 POST /api/waiting-list "$STAFF" '{"specializationId":1}'
+row "Chuyên khoa không tồn tại"          404 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":999}'
+row "Không có tài khoản demo"            401 POST /api/waiting-list "" '{"desiredDate":"'$DAY'","specializationId":1}'
+row "AC-01.4 Staff đăng ký hộ urgent"    201 POST /api/waiting-list "$STAFF" '{"patientId":2,"desiredDate":"'$DAY'","specializationId":1,"priority":"urgent"}'
+row "AC-01.4 Staff thiếu patientId"      400 POST /api/waiting-list "$STAFF" '{"desiredDate":"'$DAY'","specializationId":1}'
 row "CT-03 Bệnh nhân xem lượt chờ"       200 GET  /api/waiting-list/my "$PATIENT"
 row "CT-10 Staff xem danh sách chờ"      200 GET  "/api/waiting-list?specializationId=1" "$STAFF"
 row "CT-10 Bệnh nhân gọi API staff"      403 GET  /api/waiting-list "$PATIENT"
 row "BR-WL-07 Hủy lượt người khác"       404 DELETE /api/waiting-list/1 "$PATIENT2"
 row "AC-01.5 Hủy lượt chờ của mình"      200 DELETE /api/waiting-list/1 "$PATIENT"
 row "AC-01.5 Hủy lại lượt đã hủy"        409 DELETE /api/waiting-list/1 "$PATIENT"
-row "BR-WL-01 Đăng ký lại sau khi hủy"   201 POST /api/waiting-list "$PATIENT" '{"specializationId":1}'
+row "BR-WL-01 Đăng ký lại sau khi hủy"   201 POST /api/waiting-list "$PATIENT" '{"desiredDate":"'$DAY'","specializationId":1}'
 echo
 echo "Ghi chú: '✅/❌' chỉ chấm bản sau thay đổi. Bản gốc chưa có danh sách chờ nên mọi API /api/waiting-list đều trả 404."

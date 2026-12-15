@@ -15,7 +15,12 @@ const DUPLICATE_MESSAGE = "Bạn đã có một lượt chờ đang hoạt độ
 let server;
 let baseUrl;
 
-async function register(userId, payload) {
+// Ngày của các slot mẫu "ngày mai" (đọc từ DB để khỏi lệch múi giờ). Mặc định mọi lượt chờ
+// trong file này muốn khám ngày đó; truyền `desiredDate: undefined` để thử trường hợp thiếu.
+let DAY;
+
+async function register(userId, rawPayload) {
+  const payload = "desiredDate" in rawPayload ? rawPayload : { ...rawPayload, desiredDate: DAY };
   const response = await fetch(`${baseUrl}/api/waiting-list`, {
     method: "POST",
     headers: {
@@ -38,6 +43,7 @@ async function countActive(patientId, specializationId) {
 
 test.before(async () => {
   await migrateAndSeed({ reset: true });
+  DAY = (await pool.query("select to_char(date, 'YYYY-MM-DD') as day from slots where id = 3")).rows[0].day;
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -157,10 +163,54 @@ test("BR-WL-01: lượt chờ đã đóng không chặn đăng ký mới cùng c
   assert.notEqual(again.body.data.id, first.body.data.id);
 });
 
-test("SEC 1.2: bệnh nhân gửi priority urgent vẫn bị ép về normal", async () => {
+test("AC-01.7: bệnh nhân tự gửi priority urgent bị từ chối 403, không tạo lượt chờ", async () => {
   const { response, body } = await register(PATIENT_USER, { specializationId: 1, priority: "urgent" });
-  assert.equal(response.status, 201);
-  assert.equal(body.data.priority, "normal");
+  assert.equal(response.status, 403);
+  assert.equal(body.code, "URGENT_NOT_ALLOWED");
+  assert.equal(body.error, "Chỉ nhân viên y tế mới được đăng ký ca khẩn cấp (urgent)");
+  assert.equal(await countActive(1, 1), 0);
+});
+
+test("AC-01.7: bệnh nhân gửi priority normal hoặc không gửi thì vẫn được; giá trị lạ bị 400", async () => {
+  const normal = await register(PATIENT_USER, { specializationId: 1, priority: "normal" });
+  assert.equal(normal.response.status, 201);
+  assert.equal(normal.body.data.priority, "normal");
+
+  const invalid = await register(OTHER_PATIENT_USER, { specializationId: 1, priority: "gấp" });
+  assert.equal(invalid.response.status, 400);
+  assert.equal(invalid.body.error, "priority phải là normal hoặc urgent");
+});
+
+test("BR-WL-12: còn slot trống đúng ngày thì từ chối đăng ký chờ (cả bệnh nhân và nhân viên)", async () => {
+  await pool.query("update slots set status = 'available' where id = 3"); // Tim mạch, bác sĩ 1, ngày DAY
+
+  const mine = await register(PATIENT_USER, { specializationId: 1 });
+  assert.equal(mine.response.status, 409);
+  assert.equal(mine.body.code, "SLOTS_AVAILABLE");
+
+  const proxy = await register(STAFF_USER, { patientId: 3, specializationId: 1, priority: "urgent" });
+  assert.equal(proxy.response.status, 409);
+  assert.equal(proxy.body.code, "SLOTS_AVAILABLE");
+  assert.equal(await countActive(1, 1), 0);
+  assert.equal(await countActive(3, 1), 0);
+});
+
+test("BR-WL-12: slot ở ngày khác, của bác sĩ khác khi chỉ định bác sĩ, hoặc đã trống nhưng bị chặn thì không cản đăng ký", async () => {
+  await pool.query("update slots set status = 'available' where id = 8"); // bác sĩ 4, ngày DAY
+
+  // Chỉ định bác sĩ 1 mà slot trống là của bác sĩ 4 -> vẫn được chờ.
+  const other = await register(PATIENT_USER, { specializationId: 1, anyDoctor: false, doctorId: 1 });
+  assert.equal(other.response.status, 201);
+
+  // Slot trống ngày DAY, nhưng bệnh nhân muốn ngày khác.
+  const { rows } = await pool.query("select to_char($1::date + 30, 'YYYY-MM-DD') as day", [DAY]);
+  const farDay = await register(OTHER_PATIENT_USER, { specializationId: 1, desiredDate: rows[0].day });
+  assert.equal(farDay.response.status, 201);
+
+  // Chỉ định đúng bác sĩ có slot trống thì bị từ chối.
+  const same = await register(STAFF_USER, { patientId: 3, specializationId: 1, anyDoctor: false, doctorId: 4 });
+  assert.equal(same.response.status, 409);
+  assert.equal(same.body.code, "SLOTS_AVAILABLE");
 });
 
 test("Đầu vào: thiếu specializationId hoặc chuyên khoa không tồn tại", async () => {
@@ -171,6 +221,33 @@ test("Đầu vào: thiếu specializationId hoặc chuyên khoa không tồn t�
   const notFound = await register(PATIENT_USER, { specializationId: 999 });
   assert.equal(notFound.response.status, 404);
   assert.equal(notFound.body.error, "Không tìm thấy chuyên khoa");
+});
+
+test("T039: desiredDate bắt buộc, đúng định dạng và không ở quá khứ", async () => {
+  const missing = await register(PATIENT_USER, { specializationId: 1, desiredDate: undefined });
+  assert.equal(missing.response.status, 400);
+  assert.equal(missing.body.error, "Thiếu desiredDate");
+
+  for (const bad of ["15/12/2026", "2026-02-30", "mai", 20261215]) {
+    const invalid = await register(PATIENT_USER, { specializationId: 1, desiredDate: bad });
+    assert.equal(invalid.response.status, 400, String(bad));
+    assert.equal(invalid.body.error, "desiredDate không hợp lệ, cần dạng YYYY-MM-DD");
+  }
+
+  const past = await register(PATIENT_USER, { specializationId: 1, desiredDate: "2000-01-01" });
+  assert.equal(past.response.status, 400);
+  assert.equal(past.body.error, "Ngày muốn khám không được ở quá khứ");
+  assert.equal(await countActive(1, 1), 0);
+});
+
+test("T039: desiredDate được lưu và trả về; staff đăng ký hộ cũng phải có", async () => {
+  const mine = await register(PATIENT_USER, { specializationId: 1 });
+  assert.equal(mine.response.status, 201);
+  assert.equal(mine.body.data.desiredDate, DAY);
+
+  const proxy = await register(STAFF_USER, { patientId: 3, specializationId: 1, desiredDate: undefined });
+  assert.equal(proxy.response.status, 400);
+  assert.equal(proxy.body.error, "Thiếu desiredDate");
 });
 
 test("Phân quyền: thiếu tài khoản demo bị 401", async () => {

@@ -1,5 +1,5 @@
 import { state, labels } from "../state.js";
-import { api, el, escapeHtml, toast, updateMetric } from "../api.js";
+import { api, el, escapeHtml, toast, today, updateMetric } from "../api.js";
 import { appointmentChip, onClick, renderRail, slotChip } from "../ui.js";
 
 export function renderSlotDoctorOptions() {
@@ -178,6 +178,83 @@ export function renderStaffWaitingFilter() {
   ].join("");
 }
 
+/* AC-01.4 / US-07: form đăng ký chờ hộ. Danh sách bệnh nhân lấy từ /api/demo-users. */
+export async function renderStaffWaitForm() {
+  el("staffWaitSpecialization").innerHTML = [
+    '<option value="">Chọn chuyên khoa</option>',
+    ...state.specializations.map(
+      (item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`,
+    ),
+  ].join("");
+  el("staffWaitDoctor").innerHTML = '<option value="">Chọn chuyên khoa trước</option>';
+  el("staffWaitDate").value = today();
+  el("staffWaitDate").min = today();
+  el("staffWaitOnlyDoctor").checked = false;
+  el("staffWaitUrgent").checked = false;
+  el("staffWaitDoctorField").classList.add("hidden");
+  el("staffWaitResult").className = "wait-result hidden";
+
+  const users = await api("/api/demo-users");
+  el("staffWaitPatient").innerHTML = [
+    '<option value="">Chọn bệnh nhân</option>',
+    ...users
+      .filter((user) => user.role === "patient")
+      .map((user) => `<option value="${escapeHtml(user.patientId)}">${escapeHtml(user.name)}</option>`),
+  ].join("");
+}
+
+async function loadStaffWaitDoctors() {
+  const specializationId = el("staffWaitSpecialization").value;
+  if (!specializationId) {
+    el("staffWaitDoctor").innerHTML = '<option value="">Chọn chuyên khoa trước</option>';
+    return;
+  }
+  const doctors = await api(`/api/doctors?specializationId=${encodeURIComponent(specializationId)}`);
+  el("staffWaitDoctor").innerHTML = [
+    '<option value="">Chọn bác sĩ</option>',
+    ...doctors.map((doctor) => `<option value="${escapeHtml(doctor.id)}">${escapeHtml(doctor.name)}</option>`),
+  ].join("");
+}
+
+async function submitStaffWait(event) {
+  event.preventDefault();
+  // Gửi đúng những gì nhân viên chọn; máy chủ quyết định lỗi (thiếu patientId, trùng lượt...).
+  const body = { priority: el("staffWaitUrgent").checked ? "urgent" : "normal" };
+  if (el("staffWaitPatient").value) body.patientId = Number(el("staffWaitPatient").value);
+  if (el("staffWaitSpecialization").value) body.specializationId = Number(el("staffWaitSpecialization").value);
+  if (el("staffWaitDate").value) body.desiredDate = el("staffWaitDate").value;
+  if (el("staffWaitOnlyDoctor").checked) {
+    body.anyDoctor = false;
+    if (el("staffWaitDoctor").value) body.doctorId = Number(el("staffWaitDoctor").value);
+  }
+
+  const response = await fetch("/api/waiting-list", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Demo-User-Id": String(state.user.id) },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  const box = el("staffWaitResult");
+  box.className = `wait-result ${response.ok ? "is-ok" : "is-bad"}`;
+  const code = payload.code ? ` · <code>${escapeHtml(payload.code)}</code>` : "";
+  box.innerHTML = `
+    <strong>${response.ok ? "Thành công" : "Bị từ chối"} · HTTP ${response.status}${code}</strong>
+    <span>${escapeHtml(response.ok ? payload.message : payload.error || "Có lỗi xảy ra")}</span>
+  `;
+  if (response.ok) {
+    await loadStaffWaitingList();
+    window.dispatchEvent(new CustomEvent("medbook:reload"));
+  }
+}
+
+export function bindStaffWaitForm(guard) {
+  el("staffWaitForm").addEventListener("submit", guard(submitStaffWait));
+  el("staffWaitSpecialization").addEventListener("change", guard(loadStaffWaitDoctors));
+  el("staffWaitOnlyDoctor").addEventListener("change", () =>
+    el("staffWaitDoctorField").classList.toggle("hidden", !el("staffWaitOnlyDoctor").checked),
+  );
+}
+
 export async function loadStaffWaitingList() {
   if (!state.user || state.user.role !== "staff") return;
 
@@ -198,6 +275,7 @@ export async function loadStaffWaitingList() {
                 <p class="doctor-meta">
                   ${escapeHtml(item.specialization)}
                   · ${item.anyDoctor ? "Bác sĩ bất kỳ" : `Chỉ ${escapeHtml(item.doctorName)}`}
+                  · Muốn khám ${escapeHtml(item.desiredDate || "bất kỳ ngày")}
                   · Đăng ký ${escapeHtml(item.createdAt)}
                   ${
                     item.status === "notified"
@@ -208,12 +286,27 @@ export async function loadStaffWaitingList() {
               </div>
               ${item.priority === "urgent" ? '<span class="chip chip--busy">Khẩn</span>' : ""}
               ${WAIT_STATUS[item.status] || escapeHtml(item.status)}
+              ${
+                item.status === "notified"
+                  ? `<button class="btn btn--primary btn--sm" data-staff-accept-offer="${escapeHtml(item.id)}">Nhận hộ</button>`
+                  : ""
+              }
               <button class="btn btn--danger btn--sm" data-staff-cancel-wait="${escapeHtml(item.id)}">Hủy hộ</button>
             </article>
           `,
         )
         .join("")
     : '<p class="empty">Không có ai trong danh sách chờ.</p>';
+
+  // T036: bệnh nhân đồng ý qua điện thoại thì lễ tân nhận lịch hộ.
+  onClick(list, "[data-staff-accept-offer]", async (button) => {
+    await api(`/api/waiting-list/${button.dataset.staffAcceptOffer}/accept`, {
+      method: "POST",
+      body: JSON.stringify({ type: "in_person" }),
+    });
+    toast("Đã nhận lịch hộ bệnh nhân");
+    window.dispatchEvent(new CustomEvent("medbook:reload"));
+  });
 
   onClick(list, "[data-staff-cancel-wait]", async (button) => {
     await api(`/api/waiting-list/${button.dataset.staffCancelWait}`, { method: "DELETE" });

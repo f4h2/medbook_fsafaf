@@ -87,6 +87,15 @@ async function migrate() {
     alter table waiting_list
       add column if not exists created_by integer references users(id) on delete set null;
 
+    -- T036 / AC-03.1: lưu tài khoản bấm chấp nhận đề xuất (bệnh nhân hoặc staff chấp nhận hộ).
+    alter table waiting_list
+      add column if not exists accepted_by integer references users(id) on delete set null;
+
+    -- T039 / desiredDate: ngày bệnh nhân muốn khám; chỉ ghép slot đúng ngày này.
+    -- Cho phép NULL để lượt chờ tạo trước đó vẫn hợp lệ (NULL = ngày nào cũng được).
+    alter table waiting_list
+      add column if not exists desired_date date;
+
     -- CT-05 / BR-WL-05, AC-03.4 (R-03): slot có thêm trạng thái tạm giữ và không khả dụng.
     alter table slots drop constraint if exists slots_status_check;
     alter table slots add constraint slots_status_check
