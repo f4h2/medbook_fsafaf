@@ -1,0 +1,850 @@
+diff --git a/doc/backend-flows.md b/doc/backend-flows.md
+index 34051a4..57431a5 100755
+--- a/doc/backend-flows.md
++++ b/doc/backend-flows.md
+@@ -714,6 +714,7 @@ Lỗi 4xx là **lỗi của người dùng** (nhập thiếu, sai quyền, đặ
+ | `GET` | `/api/appointments` | **staff** | `appointments.routes` → `appointmentService` → `appointmentRepository` |
+ | `POST` | `/api/appointments/:id/confirm` | **staff** | `appointments.routes` → `appointmentService` → `appointmentRepository` |
+ | `POST` | `/api/appointments/:id/cancel` | **cả hai** | `appointments.routes` → `appointmentService` → 2 repository |
++| `POST` | `/api/waiting-list` | **patient** | `waitingList.routes` → `waitingListService` → `waitingListRepository` + `doctorRepository` (thêm ở CT-01, tuần 3) |
+ 
+ Ghi chú: các API tra cứu đơn giản (chuyên khoa, bác sĩ, slot còn trống) đi thẳng từ Route xuống Repository, bỏ qua tầng Service vì không có quy tắc nghiệp vụ nào cần áp dụng.
+ 
+diff --git a/doc/data-model.md b/doc/data-model.md
+index ab7e99c..c7c3b8e 100755
+--- a/doc/data-model.md
++++ b/doc/data-model.md
+@@ -230,6 +230,25 @@ CHECK (type   IN ('in_person', 'online'))
+ 
+ Cộng thêm một unique index đặc biệt, giải thích ngay dưới đây.
+ 
++### 3.7. Bảng `waiting_list` - Danh sách chờ (CT-01, tuần 3)
++
++Thêm bởi coding task CT-01 (`specs/001-waitlist/`). DDL theo Architecture Blueprint tuần 2 mục 3.2, riêng `patient_id` tham chiếu `patients(id)` theo codebase (Blueprint ghi `users(id)` - đang chờ xác nhận).
++
++| Cột | Kiểu | NULL? | Mặc định | Khóa | Ý nghĩa |
++| --- | --- | --- | --- | --- | --- |
++| `id` | `serial` | Không | tự tăng | PK | Mã lượt chờ |
++| `patient_id` | `integer` | Không | - | FK → `patients.id` (cascade) | Bệnh nhân chờ |
++| `specialization_id` | `integer` | Không | - | FK → `specializations.id` (cascade) | Chuyên khoa chờ |
++| `doctor_id` | `integer` | Có | - | FK → `doctors.id` (set null) | Bác sĩ chỉ định; NULL khi `any_doctor = true` |
++| `any_doctor` | `boolean` | Không | `true` | | Chấp nhận bất kỳ bác sĩ cùng chuyên khoa (BR-WL-02) |
++| `priority` | `varchar(20)` | Không | `'normal'` | | `normal` / `urgent` |
++| `status` | `varchar(20)` | Không | `'waiting'` | | `waiting`, `notified`, `accepted`, `declined`, `expired`, `cancelled` |
++| `reserved_slot_id` | `integer` | Có | - | FK → `slots.id` (set null) | Slot đang tạm giữ (dùng ở task sau) |
++| `notified_at`, `expires_at` | `timestamptz` | Có | - | | Mốc đề xuất và hạn 15 phút (dùng ở task sau) |
++| `created_at`, `updated_at` | `timestamptz` | Không | `now()` | | Thời điểm tạo (FIFO) / cập nhật |
++
++**Ràng buộc:** `uq_patient_active_waiting` - partial unique index trên `(patient_id, specialization_id) WHERE status IN ('waiting', 'notified')`: mỗi bệnh nhân tối đa 1 lượt chờ hoạt động mỗi chuyên khoa (BR-WL-01). Hiện CT-01 chỉ tạo bản ghi ở trạng thái `waiting`.
++
+ ---
+ 
+ ## 4. Ràng buộc quan trọng nhất: chống đặt trùng
+@@ -352,6 +371,9 @@ Chi tiết và các cách xử lý triệt để hơn: [ADR-003](./adr/003-slot-
+ | `users_email_key` | `users` | PostgreSQL tự tạo cho `UNIQUE (email)` |
+ | `specializations_name_key` | `specializations` | PostgreSQL tự tạo cho `UNIQUE (name)` |
+ | `one_active_appointment_per_slot` | `appointments` | Tự khai báo - chống đặt trùng |
++| `uq_patient_active_waiting` | `waiting_list` | Tự khai báo - 1 lượt chờ hoạt động / bệnh nhân / chuyên khoa (BR-WL-01) |
++| `idx_waiting_list_matching` | `waiting_list` | Tự khai báo - phục vụ ghép nối (task sau) |
++| `idx_waiting_list_timeout` | `waiting_list` | Tự khai báo - phục vụ quét quá hạn (task sau) |
+ 
+ ### Còn thiếu
+ 
+diff --git a/doc/prod.md b/doc/prod.md
+index 9b0b754..6242578 100755
+--- a/doc/prod.md
++++ b/doc/prod.md
+@@ -196,6 +196,12 @@ Tất cả endpoint dùng JSON và prefix `/api`.
+ | POST | `/api/appointments/:id/confirm` | staff | Xác nhận lịch |
+ | POST | `/api/appointments/:id/cancel` | patient, staff | Hủy lịch |
+ 
++### Waiting list (tuần 3 - CT-01)
++
++| Method | Path | Vai | Mô tả |
++| --- | --- | --- | --- |
++| POST | `/api/waiting-list` | patient | Đăng ký danh sách chờ với `{ specializationId, anyDoctor?, doctorId? }` |
++
+ ## 11. Frontend
+ 
+ Frontend là điểm cần làm chỉn chu để demo dễ hiểu.
+diff --git a/package.json b/package.json
+index fdd7867..7658f8c 100755
+--- a/package.json
++++ b/package.json
+@@ -8,7 +8,7 @@
+     "db:seed": "node src/db/seed.js",
+     "lint": "eslint .",
+     "start": "node server.js",
+-    "test": "node --test tests/*.test.js"
++    "test": "node --test --test-concurrency=1 tests/*.test.js"
+   },
+   "dependencies": {
+     "express": "^4.19.2",
+diff --git a/server.js b/server.js
+index a248ce8..da14847 100755
+--- a/server.js
++++ b/server.js
+@@ -6,6 +6,7 @@ const { seed } = require("./src/db/seed");
+ const authRoutes = require("./src/routes/auth.routes");
+ const doctorRoutes = require("./src/routes/doctors.routes");
+ const appointmentRoutes = require("./src/routes/appointments.routes");
++const waitingListRoutes = require("./src/routes/waitingList.routes");
+ 
+ const PORT = Number(process.env.PORT || 4300);
+ 
+@@ -26,6 +27,7 @@ app.get("/health", async (req, res, next) => {
+ app.use("/api", authRoutes);
+ app.use("/api", doctorRoutes);
+ app.use("/api", appointmentRoutes);
++app.use("/api", waitingListRoutes);
+ 
+ app.use("/api", (req, res) => {
+   res.status(404).json({ error: "Không tìm thấy API" });
+@@ -38,7 +40,10 @@ app.get("*", (req, res) => {
+ app.use((error, req, res, _next) => {
+   const status = error.statusCode || 500;
+   if (status >= 500) console.error(error);
+-  res.status(status).json({ error: error.message || "Lỗi máy chủ" });
++  const body = { error: error.message || "Lỗi máy chủ" };
++  // Bổ sung (không thay thế) mã lỗi nghiệp vụ, ví dụ ALREADY_IN_WAITING_LIST (AC-01.3).
++  if (status < 500 && error.errorCode) body.code = error.errorCode;
++  res.status(status).json(body);
+ });
+ 
+ async function migrateAndSeed(options = {}) {
+diff --git a/specs/001-waitlist/plan.md b/specs/001-waitlist/plan.md
+new file mode 100644
+index 0000000..af6d89e
+--- /dev/null
++++ b/specs/001-waitlist/plan.md
+@@ -0,0 +1,106 @@
++# Implementation Plan: Dynamic Appointment Rescheduling & Waiting List Management
++
++**Branch**: `001-waitlist` | **Date**: 2026-12-02 | **Spec**: [spec.md](./spec.md)
++
++**Input**: `specs/001-waitlist/spec.md` + Architecture Blueprint tuần 2 (`specification/week2/activity2/Step4-ArchitectureBlueprint.md`).
++
++## Summary
++
++Bổ sung bảng `waiting_list` và module danh sách chờ theo đúng kiến trúc phân lớp hiện có của MedBook (`Route → Service → Repository`, SQL thuần tham số hóa). Feature được triển khai tăng dần theo các coding task trong `tasks.md`; Activity 1 tuần 3 chỉ hiện thực **CT-01 (đăng ký danh sách chờ cho bệnh nhân)**. Các phần ghép nối / `reserved` / sweeper chỉ được làm ở task sau.
++
++## Technical Context
++
++**Language/Version**: Node.js (môi trường chạy thật: v22.21.1; constitution ghi Node 20), CommonJS
++
++**Primary Dependencies**: `express` 4, `pg` 8 — KHÔNG thêm dependency (constitution II)
++
++**Storage**: PostgreSQL 16; migration idempotent trong `src/db/migrate.js` (`create ... if not exists`)
++
++**Testing**: `node --test` + `fetch` gọi HTTP thật vào app, DB thật (`DATABASE_URL`), reset dữ liệu bằng `migrateAndSeed({ reset: true })`
++
++**Target Platform**: Linux server / Docker Compose
++
++**Project Type**: Web service + frontend vanilla trong `public/`
++
++**Performance Goals**: Không có ngưỡng riêng cho CT-01
++
++**Constraints**: 16 endpoint cũ giữ nguyên; lỗi tiếng Việt, không lộ SQL; kiểm tra quyền sở hữu ở Service
++
++**Scale/Scope**: Demo giảng dạy
++
++## Constitution Check
++
++| Nguyên tắc | Áp dụng cho kế hoạch | Kết quả |
++| --- | --- | --- |
++| I. Giữ hợp đồng | Chỉ thêm `POST /api/waiting-list`; error handler chỉ **bổ sung** trường `code` khi có | Đạt |
++| II. Không thêm dependency | Không sửa `dependencies`; chỉ chỉnh script `test` để chạy tuần tự các file test (cùng DB) | Đạt |
++| III. Phân lớp | `waitingList.routes.js → waitingListService.js → waitingListRepository.js` (+ đọc `doctorRepository`). Service không gọi service khác | Đạt cho CT-01. **Vi phạm tiềm ẩn ở CT-06** (BP cho `appointmentService` gọi `waitingListService`) → [CẦN XÁC NHẬN] |
++| IV. SQL tham số hóa | Mọi câu SQL dùng `$1..$n` | Đạt |
++| V. Đồng thời an toàn | CT-01 không đổi `slots.status` nên không cần `FOR UPDATE`; chống trùng bằng partial unique index `uq_patient_active_waiting` (lớp phòng thủ cuối) | Đạt |
++| VI. BR có mã | Mọi rule trỏ `BR-WL-xx`; chỗ thiếu gắn [CẦN XÁC NHẬN] | Đạt |
++| VII. Tài liệu trước | spec/plan/tasks + task-plan + development-context viết trước khi sửa `src/`, `tests/`; cập nhật `doc/data-model.md` cùng migration | Đạt |
++| VIII. Test từ AC | Mỗi AC của CT-01 ≥ 1 test; có test đồng thời cho unique index | Đạt (kế hoạch) |
++
++## Project Structure
++
++### Documentation (this feature)
++
++```text
++specs/001-waitlist/
++├── spec.md
++├── plan.md
++└── tasks.md
++```
++
++(Không tạo `research.md`, `data-model.md`, `contracts/` riêng: DDL và API contract lấy từ Blueprint §3.2 và §4; hợp đồng API của CT-01 được đặc tả ở `Day03/activity1-development/api-specification.md`.)
++
++### Source Code (repository root)
++
++```text
++src/
++├── db/migrate.js                         # EXTEND: bảng waiting_list + index (CT-01)
++├── db/seed.js                            # EXTEND: thêm waiting_list vào lệnh truncate khi reset
++├── errors.js                             # EXTEND: httpError nhận thêm mã lỗi nghiệp vụ (tùy chọn)
++├── repositories/waitingListRepository.js # NEW (CT-01)
++├── repositories/doctorRepository.js      # EXTEND: tra cứu chuyên khoa / bác sĩ theo id
++├── services/waitingListService.js        # NEW (CT-01)
++└── routes/waitingList.routes.js          # NEW (CT-01)
++server.js                                 # EXTEND: mount router + thêm `code` vào JSON lỗi nếu có
++tests/waitlist.test.js                    # NEW (CT-01)
++doc/data-model.md                         # EXTEND: mô tả bảng waiting_list
++```
++
++**Structure Decision**: Theo cấu trúc thật của repo (`src/routes/*.routes.js`, `src/middleware/`, `src/db/pool.js`), không theo tên file trong Blueprint (`waitingListRoutes.js`, `src/middlewares/`, `src/database/db.js`).
++
++## Data Model (CT-01)
++
++Theo BP §3.2, có hai điều chỉnh theo codebase:
++
++```sql
++create table if not exists waiting_list (
++  id serial primary key,
++  patient_id integer not null references patients(id) on delete cascade,  -- BP ghi users(id) [CẦN XÁC NHẬN]
++  specialization_id integer not null references specializations(id) on delete cascade,
++  doctor_id integer references doctors(id) on delete set null,
++  any_doctor boolean not null default true,
++  priority varchar(20) not null default 'normal' check (priority in ('normal','urgent')),
++  status varchar(20) not null default 'waiting'
++    check (status in ('waiting','notified','accepted','declined','expired','cancelled')),
++  reserved_slot_id integer references slots(id) on delete set null,
++  notified_at timestamptz,
++  expires_at timestamptz,
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now()
++);
++create index if not exists idx_waiting_list_matching on waiting_list (specialization_id, status, priority desc, created_at asc);
++create index if not exists idx_waiting_list_timeout on waiting_list (status, expires_at) where status = 'notified';
++create unique index if not exists uq_patient_active_waiting on waiting_list (patient_id, specialization_id) where status in ('waiting','notified');
++```
++
++Phần `ALTER TABLE slots ... 'reserved','unavailable'` của BP **không** thuộc CT-01 (thuộc CT-05).
++
++## Complexity Tracking
++
++| Điểm lệch | Lý do | Phương án đơn giản hơn bị loại vì |
++| --- | --- | --- |
++| Sửa script `test` thành `node --test --test-concurrency=1 tests/*.test.js` | Node chạy các file test song song; hai file cùng `truncate` một DB sẽ phá nhau | Gộp test mới vào `tests/api.test.js` làm lẫn test cũ/mới, khó truy vết theo AC |
+diff --git a/specs/001-waitlist/spec.md b/specs/001-waitlist/spec.md
+new file mode 100644
+index 0000000..51eeebf
+--- /dev/null
++++ b/specs/001-waitlist/spec.md
+@@ -0,0 +1,116 @@
++# Feature Specification: Dynamic Appointment Rescheduling & Waiting List Management
++
++**Feature Branch**: `001-waitlist` (thư mục tạo trực tiếp, không tạo git branch — xem ghi chú quy trình cuối file)
++
++**Created**: 2026-12-02
++
++**Status**: Draft (chờ Human duyệt)
++
++**Input**: Specification Package tuần 2 — `specification/week2/activity1/*.md` (Requirement Package) và `specification/week2/activity2/*.md` (Architecture Blueprint). File `spec/waitlist-feature.md` mà WB-3 nhắc tới **không tồn tại** trong repo; spec này được tổng hợp lại từ hai bộ tài liệu trên.
++
++> Quy ước nguồn: `US-xx` = `UserStories.md`; `AC-xx.y` = `AcceptanceCriteria.md`; `BR-WL-xx` = `BusinessRules.md`; `Qx` = `RequirementClarificationLog.md`; `BP` = `Step4-ArchitectureBlueprint.md`; `SEC` = `Step5-SecurityAndReliabilityReview.md`; `IA` = `Step1-ImpactAnalysis.md`.
++
++## User Scenarios & Testing *(mandatory)*
++
++### User Story 1 — Bệnh nhân đăng ký danh sách chờ (Priority: P1) — US-01, US-02
++
++Bệnh nhân đăng ký vào danh sách chờ theo chuyên khoa; mặc định chấp nhận bất kỳ bác sĩ nào cùng chuyên khoa, hoặc chỉ định đúng một bác sĩ.
++
++**Why this priority**: Là entry point — không có lượt chờ thì toàn bộ luồng ghép nối không có dữ liệu đầu vào (PrioritizedBacklog: US-01 Must Have, độ phức tạp thấp).
++
++**Independent Test**: Gọi `POST /api/waiting-list` bằng tài khoản bệnh nhân, kiểm tra bản ghi `waiting_list` được tạo đúng trạng thái và lần đăng ký trùng bị từ chối.
++
++**Acceptance Scenarios**:
++
++1. (AC-01.1) **Given** bệnh nhân đã đăng nhập, **When** đăng ký chờ chuyên khoa Tim mạch với `anyDoctor = true`, **Then** tạo lượt chờ `status = waiting`, `priority = normal`, `created_at = now()`, phản hồi thành công.
++2. (AC-01.2) **Given** bệnh nhân muốn khám đúng một bác sĩ, **When** đăng ký với `doctorId` và `anyDoctor = false`, **Then** lượt chờ lưu `doctor_id`, `any_doctor = false`, `status = waiting`.
++3. (AC-01.3) **Given** bệnh nhân đã có lượt chờ `waiting` ở chuyên khoa Tim mạch, **When** đăng ký tiếp chuyên khoa Tim mạch, **Then** từ chối với mã `ALREADY_IN_WAITING_LIST` và thông báo "Bạn đã có một lượt chờ đang hoạt động cho chuyên khoa này" (BR-WL-01, chặn bởi `uq_patient_active_waiting`).
++
++---
++
++### User Story 2 — Nhân viên đăng ký hộ và gán mức `urgent` (Priority: P1) — US-07
++
++**Acceptance Scenarios**:
++
++1. (AC-01.4) **Given** nhân viên y tế tiếp nhận ca gấp, **When** đăng ký chờ thay bệnh nhân với `priority = urgent`, **Then** lượt chờ có `priority = 'urgent'`, lưu mã nhân viên tạo yêu cầu, nằm trong nhóm ưu tiên cao nhất (BR-WL-03).
++
++---
++
++### User Story 3 — Hủy lượt chờ (Priority: P1) — US-04, US-08
++
++**Acceptance Scenarios**:
++
++1. (AC-01.5) **Given** bệnh nhân có lượt chờ `waiting`, **When** bấm "Hủy lượt chờ", **Then** lượt chờ chuyển `cancelled` và không còn được xét (BR-WL-07). Nhân viên được hủy hộ bất kỳ ai; hủy khi đang `notified` thì slot `reserved` trả về `available` ngay.
++
++---
++
++### User Story 4 — Tự động ghép nối & tạm giữ slot (Priority: P1) — US-05, US-10, US-11
++
++**Acceptance Scenarios**: AC-02.1 (urgent trước normal), AC-02.2 (FIFO), AC-02.3 (bỏ qua `SCHEDULE_CONFLICT`), AC-02.4 (danh sách rỗng → slot giữ `available`). Quy tắc BR-WL-03, BR-WL-04, BR-WL-05.
++
++---
++
++### User Story 5 — Phản hồi đề xuất / quá hạn 15 phút (Priority: P1) — US-03, US-09
++
++**Acceptance Scenarios**: AC-03.1 (chấp nhận → tạo appointment, slot `booked`, lượt `accepted`), AC-03.2 (từ chối → `declined`, slot `available`, ghép người kế tiếp), AC-03.3 (sweeper → `expired`), AC-03.5 (chấp nhận trễ → 409 "Đề xuất đã hết hạn hoặc không còn khả dụng"). Quy tắc BR-WL-05, BR-WL-06.
++
++---
++
++### User Story 6 — Bác sĩ hủy slot đang `reserved` (Priority: P1) — US-06
++
++**Acceptance Scenarios**: AC-03.4 (slot `unavailable`, lượt chờ quay về `waiting` với ưu tiên cao). Quy tắc BR-WL-08.
++
++---
++
++### Edge Cases
++
++- Hai yêu cầu đăng ký đồng thời của cùng bệnh nhân/cùng chuyên khoa → đúng 1 thành công (BR-WL-01 + constitution VIII).
++- Bệnh nhân có lượt chờ đã đóng (`cancelled`/`declined`/`expired`/`accepted`) đăng ký lại cùng chuyên khoa → được phép (BR-WL-01 chỉ tính `waiting`/`notified`; Q3: "muốn chờ tiếp phải tạo yêu cầu mới").
++- Bệnh nhân đăng ký nhiều chuyên khoa khác nhau → được phép (Q6).
++- Bệnh nhân tự gửi `priority = urgent` → ép về `normal` (SEC rủi ro 1.2).
++- Chuyên khoa / bác sĩ không tồn tại, bác sĩ không thuộc chuyên khoa → từ chối [CẦN XÁC NHẬN: mã lỗi & câu chữ].
++- Đăng ký khi chuyên khoa vẫn còn slot trống → [CẦN XÁC NHẬN] (US-01 nói "khi đã hết slot" nhưng không BR nào bắt buộc chặn).
++
++## Requirements *(mandatory)*
++
++### Functional Requirements
++
++- **FR-001** (US-01, AC-01.1): Bệnh nhân PHẢI đăng ký được lượt chờ theo chuyên khoa; lượt mới có `status = waiting`, `priority = normal`.
++- **FR-002** (US-02, BR-WL-02, AC-01.2): Mặc định `any_doctor = true`; cho phép chỉ định đích danh bác sĩ với `any_doctor = false`.
++- **FR-003** (BR-WL-01, AC-01.3): Tối đa 1 lượt chờ hoạt động (`waiting`/`notified`) cho mỗi (bệnh nhân, chuyên khoa); bảo vệ bằng partial unique index `uq_patient_active_waiting`; vi phạm trả `ALREADY_IN_WAITING_LIST`.
++- **FR-004** (US-07, AC-01.4, SEC 1.2): Chỉ `staff` được gán `priority = urgent`; bệnh nhân gửi `urgent` bị ép về `normal`.
++- **FR-005** (US-04, US-08, BR-WL-07, AC-01.5): Bệnh nhân hủy lượt của chính mình; staff hủy hộ; kiểm tra sở hữu ở Service.
++- **FR-006** (US-05, BR-WL-03): Khi slot trở thành `available`, chọn ứng viên theo `urgent > normal` → FIFO `created_at ASC` → khớp bác sĩ.
++- **FR-007** (US-10, BR-WL-04, AC-02.3): Bỏ qua ứng viên có lịch `booked`/`confirmed` trùng giờ, giữ nguyên lượt `waiting` của họ.
++- **FR-008** (BR-WL-05, AC-02.1): Tạm giữ slot `reserved`, lượt chờ `notified`, `expires_at = now() + 15 phút` (Q1).
++- **FR-009** (US-03, AC-03.1, AC-03.5): Chấp nhận đề xuất trong transaction + `SELECT ... FOR UPDATE`; chấp nhận trễ trả 409.
++- **FR-010** (BR-WL-06, AC-03.2, AC-03.3): Từ chối/quá hạn đóng lượt và giải phóng slot cho người kế tiếp; sweeper chạy định kỳ 60 giây.
++- **FR-011** (US-06, BR-WL-08, AC-03.4): Slot `reserved` bị hủy do bác sĩ bận → lượt chờ về `waiting` ưu tiên cao.
++- **FR-012** (US-03, BP §4): Bệnh nhân xem lượt chờ của mình và đề xuất đang mở (`GET /api/waiting-list/my`).
++- **FR-013** (constitution I): 16 endpoint cũ và 14 test cũ giữ nguyên.
++
++### Key Entities
++
++- **WaitingListEntry (`waiting_list`)**: lượt chờ của một bệnh nhân cho một chuyên khoa, tùy chọn bác sĩ, mức ưu tiên, trạng thái `waiting | notified | accepted | declined | expired | cancelled`, slot đang tạm giữ, `notified_at`, `expires_at`, `created_at`, `updated_at` (BP §3.2).
++- **Slot (`slots`)**: mở rộng trạng thái `reserved`, `unavailable` (BP §3.2) — chỉ áp dụng ở task chạm tới ghép nối.
++
++## Success Criteria *(mandatory)*
++
++- **SC-001**: 100% AC của các task đã hiện thực có ít nhất 1 test tự động trỏ về AC đó (constitution VIII).
++- **SC-002**: Không có trường hợp 2 lượt chờ hoạt động cùng (bệnh nhân, chuyên khoa) kể cả khi gửi đồng thời.
++- **SC-003**: 14 test cũ luôn PASS sau mỗi task.
++
++## Assumptions & điểm [CẦN XÁC NHẬN]
++
++- [CẦN XÁC NHẬN] **Khóa ngoại `patient_id`**: BP §3.2 / IA ghi `REFERENCES users(id)`, nhưng codebase (`appointments.patient_id → patients(id)`, `req.user.patientId`) dùng `patients`. Theo prompt "mâu thuẫn thì theo codebase" → dùng `patients(id)`. Người trả lời: Architect.
++- [CẦN XÁC NHẬN] **Định dạng lỗi**: IA/BP ghi `{ error: { code, message } }`, codebase trả `{ error: "<thông điệp>" }`. Đổi định dạng sẽ phá hợp đồng 16 endpoint cũ → giữ `{ error }`, chỉ **bổ sung** trường `code` khi lỗi nghiệp vụ có mã (vd. `ALREADY_IN_WAITING_LIST`).
++- [CẦN XÁC NHẬN] **Tên file**: BP dùng `waitingListRoutes.js`, `src/middlewares/authMiddleware.js`, `errorHandler.js`, `src/database/db.js` — không tồn tại; codebase dùng `src/routes/*.routes.js`, `src/middleware/demoAuth.js`, `requireRole.js`, error handler trong `server.js`, `src/db/pool.js`. Theo codebase.
++- [CẦN XÁC NHẬN] **`doctor_id` khi `any_doctor = true`**: chú thích DDL (BP §3.2) ghi "NULL nếu any_doctor = true", trong khi BR-WL-03 bậc 3 "khớp đích danh bác sĩ" ngụ ý có thể lưu bác sĩ ưa thích. Tạm theo DDL.
++- [CẦN XÁC NHẬN] **Đánh số AC lệch US**: `AcceptanceCriteria.md` gọi Bảng 2 là "US-02 (Tự động ghép nối)" và Bảng 3 là "US-03", trong khi `UserStories.md` US-02 là "Khớp bác sĩ linh hoạt". Spec này ánh xạ theo nội dung.
++- [CẦN XÁC NHẬN] **Lưu mã nhân viên tạo (AC-01.4)**: DDL không có cột `created_by`; API contract không có trường `patientId` cho staff đăng ký hộ.
++- [CẦN XÁC NHẬN] **Service gọi Service**: BP cho `appointmentService` gọi `waitingListService.matchWaitingListForSlot()` — trái constitution III ("Service KHÔNG được gọi chéo Service khác").
++- [CẦN XÁC NHẬN] **Endpoint staff xem danh sách**: IA có `GET /api/waiting-list` (US-08) nhưng danh mục API của BP chỉ có 5 endpoint.
++
++---
++
++**Ghi chú quy trình Spec-Kit**: Không có lệnh slash; các bước `speckit-specify → plan → tasks → analyze` được thực hiện thủ công theo `.agents/skills/speckit-*/SKILL.md`. Script `create-new-feature.sh` cần tạo git branch nên được bỏ qua; thư mục `specs/001-waitlist/` được tạo trực tiếp. Bước `clarify` và `checklist` không chạy riêng: các câu hỏi mở được ghi bằng nhãn [CẦN XÁC NHẬN] ở trên để Human trả lời.
+diff --git a/specs/001-waitlist/tasks.md b/specs/001-waitlist/tasks.md
+new file mode 100644
+index 0000000..583450d
+--- /dev/null
++++ b/specs/001-waitlist/tasks.md
+@@ -0,0 +1,67 @@
++---
++description: "Danh sách coding task cho tính năng Waiting List — chỉ CT-01 được hiện thực trong Activity 1 tuần 3"
++---
++
++# Tasks: Dynamic Appointment Rescheduling & Waiting List Management
++
++**Input**: `specs/001-waitlist/spec.md`, `specs/001-waitlist/plan.md`
++
++**Tests**: Bắt buộc theo constitution VIII (mỗi AC ≥ 1 test; luồng chạm unique index phải có test đồng thời).
++
++## Format: `[ID] [P?] [Story] Mô tả`
++
++## Bảng coding task (mức feature)
++
++| ID | Coding task | US / AC / BR | Thành phần | Phụ thuộc | Ưu tiên | Độ phức tạp |
++| --- | --- | --- | --- | --- | --- | --- |
++| **CT-01** | Bảng `waiting_list` + `POST /api/waiting-list` cho bệnh nhân | US-01, US-02; AC-01.1, 01.2, 01.3; BR-WL-01, 02 | DB, Repository, Service, API | — | P1 | Medium |
++| CT-02 | Staff đăng ký hộ + gán `urgent` | US-07; AC-01.4; BR-WL-03 (đầu vào) | API, Service, DB (`created_by`?) | CT-01 | P1 | Low–Medium (bị chặn bởi [CẦN XÁC NHẬN]) |
++| CT-03 | `GET /api/waiting-list/my` — xem lượt chờ & đề xuất | US-03 | API, Service, Repository | CT-01 | P1 | Low |
++| CT-04 | Hủy lượt chờ `DELETE /api/waiting-list/:id` (trạng thái `waiting`) | US-04, US-08; AC-01.5; BR-WL-07 | API, Service, Repository | CT-01 (nhánh `notified` cần CT-06) | P1 | Low |
++| CT-05 | Mở rộng `slots.status` thêm `reserved`, `unavailable` | BR-WL-05; AC-03.4 | DB, toàn bộ truy vấn slot, UI | — | P1 | Medium |
++| CT-06 | Engine ghép nối 3 tầng + tạm giữ slot | US-05, US-10, US-11; AC-02.1–02.4; BR-WL-03, 04, 05 | Service, Repository (`FOR UPDATE SKIP LOCKED`), tích hợp hủy lịch | CT-01, CT-05 | P1 | High |
++| CT-07 | Chấp nhận / từ chối đề xuất | US-03; AC-03.1, 03.2, 03.5; BR-WL-05, 06 | API, Service, Transaction | CT-06 | P1 | High |
++| CT-08 | Timeout sweeper 60 giây | US-09; AC-03.3; BR-WL-06 | Worker, Service | CT-06, CT-07 | P1 | Medium–High |
++| CT-09 | Bác sĩ hủy slot `reserved` → hoàn trả lượt chờ | US-06; AC-03.4; BR-WL-08 | slotService, Repository | CT-05, CT-06 | P1 | Medium |
++| CT-10 | Staff xem danh sách chờ theo chuyên khoa | US-08 | API, Service, Repository | CT-01 | P2 | Low |
++| CT-11 | UI vanilla: form đăng ký, banner đếm ngược 15 phút | US-01, US-03 | `public/` | CT-01, CT-03, CT-07 | P2 | Medium |
++
++Thứ tự đề xuất: CT-01 → (CT-02, CT-03, CT-04, CT-10 song song) → CT-05 → CT-06 → CT-07 → CT-08, CT-09 → CT-11.
++
++---
++
++## Phase 1: Setup
++
++- [x] T001 Xác nhận baseline: `npm test` 14/14 PASS trên DB riêng cổng 55433
++- [x] T002 Tạo `specs/001-waitlist/{spec,plan,tasks}.md`, `Day03/activity1-development/task-plan.md`, `development-context.md` trước khi sửa code
++
++## Phase 2: Foundational (CT-01 — phần dữ liệu)
++
++- [x] T003 [US1] Thêm bảng `waiting_list`, 2 index thường và partial unique index `uq_patient_active_waiting` (idempotent) vào `src/db/migrate.js`
++- [x] T004 [US1] Thêm `waiting_list` vào lệnh `truncate` của `resetData()` trong `src/db/seed.js`
++- [x] T005 [P] [US1] Cập nhật `doc/data-model.md` mô tả bảng mới
++
++## Phase 3: User Story 1 — Đăng ký danh sách chờ (CT-01) 🎯 phạm vi Activity 1
++
++**Goal**: Bệnh nhân tạo được lượt chờ; trùng lượt hoạt động bị chặn kể cả khi đồng thời.
++
++**Independent Test**: `tests/waitlist.test.js`
++
++- [x] T006 [P] [US1] Viết test theo AC trong `tests/waitlist.test.js` (AC-01.1, 01.2, 01.3, đồng thời, chuyên khoa khác, đăng ký lại sau khi lượt đóng, ép `urgent → normal`, staff bị chặn ở CT-01, validate đầu vào)
++- [x] T007 [P] [US1] `src/repositories/waitingListRepository.js`: `create`, `findDetailedById`
++- [x] T008 [P] [US1] `src/repositories/doctorRepository.js`: `findSpecializationById`, `findDoctorById`
++- [x] T009 [US1] `src/errors.js`: `httpError(status, message, code)`; `server.js`: trả thêm `code` nếu có
++- [x] T010 [US1] `src/services/waitingListService.js`: `registerWaitingList` (validate, BR-WL-02, ép `normal`, bắt vi phạm `uq_patient_active_waiting` → 409 `ALREADY_IN_WAITING_LIST`)
++- [x] T011 [US1] `src/routes/waitingList.routes.js`: `POST /waiting-list` (demoAuth + requireRole("patient")); mount trong `server.js`
++- [x] T012 [US1] `package.json` script `test`: thêm `--test-concurrency=1`
++- [x] T013 [US1] Chạy `npm test`, `npm run lint`; ghi kết quả thật
++
++**Checkpoint**: 14 test cũ + test mới PASS.
++
++## Phase 4+: Các task sau (ngoài phạm vi Activity 1)
++
++- CT-02 … CT-11 theo bảng trên; sẽ được tách thành T0xx khi được chọn.
++
++## Dependencies
++
++- T003 → T004 → T007/T010; T008 → T010; T009 → T010 → T011; T006 có thể viết song song nhưng chỉ chạy được sau T011; T012 trước T013.
+diff --git a/src/db/migrate.js b/src/db/migrate.js
+index 6d1bec5..cc9a1e6 100755
+--- a/src/db/migrate.js
++++ b/src/db/migrate.js
+@@ -54,6 +54,35 @@ async function migrate() {
+       on appointments(slot_id)
+       where status in ('booked', 'confirmed');
+ 
++    -- CT-01 / BR-WL-01, BR-WL-02: danh sách chờ (DDL theo Blueprint tuần 2 mục 3.2).
++    -- patient_id tham chiếu patients(id) theo codebase hiện có (Blueprint ghi users(id) - CẦN XÁC NHẬN).
++    create table if not exists waiting_list (
++      id serial primary key,
++      patient_id integer not null references patients(id) on delete cascade,
++      specialization_id integer not null references specializations(id) on delete cascade,
++      doctor_id integer references doctors(id) on delete set null,
++      any_doctor boolean not null default true,
++      priority varchar(20) not null default 'normal' check (priority in ('normal', 'urgent')),
++      status varchar(20) not null default 'waiting'
++        check (status in ('waiting', 'notified', 'accepted', 'declined', 'expired', 'cancelled')),
++      reserved_slot_id integer references slots(id) on delete set null,
++      notified_at timestamptz,
++      expires_at timestamptz,
++      created_at timestamptz not null default now(),
++      updated_at timestamptz not null default now()
++    );
++
++    create index if not exists idx_waiting_list_matching
++      on waiting_list (specialization_id, status, priority desc, created_at asc);
++
++    create index if not exists idx_waiting_list_timeout
++      on waiting_list (status, expires_at)
++      where status = 'notified';
++
++    create unique index if not exists uq_patient_active_waiting
++      on waiting_list (patient_id, specialization_id)
++      where status in ('waiting', 'notified');
++
+   `);
+ }
+ 
+diff --git a/src/db/seed.js b/src/db/seed.js
+index 49322f8..f810d13 100755
+--- a/src/db/seed.js
++++ b/src/db/seed.js
+@@ -3,6 +3,7 @@ const { pool } = require("./pool");
+ async function resetData() {
+   await pool.query(`
+     truncate table
++      waiting_list,
+       appointments,
+       slots,
+       doctors,
+diff --git a/src/errors.js b/src/errors.js
+index 5ad88f5..33c1fdf 100755
+--- a/src/errors.js
++++ b/src/errors.js
+@@ -1,6 +1,7 @@
+-function httpError(statusCode, message) {
++function httpError(statusCode, message, errorCode) {
+   const error = new Error(message);
+   error.statusCode = statusCode;
++  if (errorCode) error.errorCode = errorCode;
+   return error;
+ }
+ 
+diff --git a/src/repositories/doctorRepository.js b/src/repositories/doctorRepository.js
+index 73c8f93..52f37bf 100755
+--- a/src/repositories/doctorRepository.js
++++ b/src/repositories/doctorRepository.js
+@@ -31,4 +31,17 @@ async function searchDoctors({ specializationId, q }) {
+   );
+ }
+ 
+-module.exports = { listSpecializations, searchDoctors };
++async function findSpecializationById(id) {
++  const rows = await query("select id, name from specializations where id = $1", [id]);
++  return rows[0] || null;
++}
++
++async function findDoctorById(id) {
++  const rows = await query(
++    `select id, name, specialization_id as "specializationId" from doctors where id = $1`,
++    [id],
++  );
++  return rows[0] || null;
++}
++
++module.exports = { listSpecializations, searchDoctors, findSpecializationById, findDoctorById };
+diff --git a/src/repositories/waitingListRepository.js b/src/repositories/waitingListRepository.js
+new file mode 100644
+index 0000000..02d38d4
+--- /dev/null
++++ b/src/repositories/waitingListRepository.js
+@@ -0,0 +1,42 @@
++const { query } = require("../db/pool");
++
++function waitingListSelect(where = "") {
++  return `
++    select
++      w.id,
++      w.patient_id as "patientId",
++      w.specialization_id as "specializationId",
++      sp.name as specialization,
++      w.doctor_id as "doctorId",
++      d.name as "doctorName",
++      w.any_doctor as "anyDoctor",
++      w.priority,
++      w.status,
++      to_char(w.created_at, 'YYYY-MM-DD HH24:MI') as "createdAt"
++    from waiting_list w
++    join specializations sp on sp.id = w.specialization_id
++    left join doctors d on d.id = w.doctor_id
++    ${where}
++  `;
++}
++
++async function create({ patientId, specializationId, doctorId, anyDoctor, priority }) {
++  const rows = await query(
++    `insert into waiting_list (patient_id, specialization_id, doctor_id, any_doctor, priority, status)
++     values ($1, $2, $3, $4, $5, 'waiting')
++     returning id`,
++    [patientId, specializationId, doctorId, anyDoctor, priority],
++  );
++  return rows[0];
++}
++
++async function findDetailedById(id) {
++  const rows = await query(waitingListSelect("where w.id = $1"), [id]);
++  return rows[0] || null;
++}
++
++module.exports = {
++  waitingListSelect,
++  create,
++  findDetailedById,
++};
+diff --git a/src/routes/waitingList.routes.js b/src/routes/waitingList.routes.js
+new file mode 100644
+index 0000000..b07dffb
+--- /dev/null
++++ b/src/routes/waitingList.routes.js
+@@ -0,0 +1,22 @@
++const express = require("express");
++const waitingListService = require("../services/waitingListService");
++const { demoAuth } = require("../middleware/demoAuth");
++const { requireRole } = require("../middleware/requireRole");
++
++const router = express.Router();
++
++router.post("/waiting-list", demoAuth, requireRole("patient"), async (req, res, next) => {
++  try {
++    const entry = await waitingListService.registerWaitingList({
++      patientId: req.user.patientId,
++      specializationId: req.body.specializationId,
++      doctorId: req.body.doctorId,
++      anyDoctor: req.body.anyDoctor,
++    });
++    res.status(201).json({ data: entry });
++  } catch (error) {
++    next(error);
++  }
++});
++
++module.exports = router;
+diff --git a/src/services/waitingListService.js b/src/services/waitingListService.js
+new file mode 100644
+index 0000000..d6c9cf9
+--- /dev/null
++++ b/src/services/waitingListService.js
+@@ -0,0 +1,73 @@
++const waitingListRepository = require("../repositories/waitingListRepository");
++const doctorRepository = require("../repositories/doctorRepository");
++const { toInt, required } = require("../utils/validate");
++const { httpError } = require("../errors");
++
++const ACTIVE_WAITING_UNIQUE_INDEX = "uq_patient_active_waiting";
++const PG_UNIQUE_VIOLATION = "23505";
++
++function isActiveWaitingDuplicate(error) {
++  return error && error.code === PG_UNIQUE_VIOLATION && error.constraint === ACTIVE_WAITING_UNIQUE_INDEX;
++}
++
++function parsePositiveId(value, name) {
++  const id = toInt(required(value, name));
++  if (!id || id <= 0 || String(id) !== String(value).trim()) {
++    throw httpError(400, `${name} không hợp lệ`);
++  }
++  return id;
++}
++
++// CT-01: bệnh nhân đăng ký danh sách chờ (US-01, US-02; AC-01.1, AC-01.2, AC-01.3).
++async function registerWaitingList({ patientId, specializationId, doctorId, anyDoctor }) {
++  const normalizedSpecializationId = parsePositiveId(specializationId, "specializationId");
++
++  // BR-WL-02: mặc định chấp nhận bất kỳ bác sĩ nào cùng chuyên khoa.
++  if (anyDoctor !== undefined && anyDoctor !== null && typeof anyDoctor !== "boolean") {
++    throw httpError(400, "anyDoctor phải là true hoặc false");
++  }
++  const normalizedAnyDoctor = anyDoctor === false ? false : true;
++
++  const specialization = await doctorRepository.findSpecializationById(normalizedSpecializationId);
++  if (!specialization) throw httpError(404, "Không tìm thấy chuyên khoa");
++
++  let normalizedDoctorId = null;
++  if (!normalizedAnyDoctor) {
++    // AC-01.2: chỉ khám đúng bác sĩ đã chọn -> bắt buộc có doctorId thuộc chuyên khoa.
++    if (doctorId === undefined || doctorId === null || doctorId === "") {
++      throw httpError(400, "Vui lòng chọn bác sĩ khi chỉ khám đúng bác sĩ này");
++    }
++    normalizedDoctorId = parsePositiveId(doctorId, "doctorId");
++    const doctor = await doctorRepository.findDoctorById(normalizedDoctorId);
++    if (!doctor) throw httpError(404, "Không tìm thấy bác sĩ");
++    if (doctor.specializationId !== normalizedSpecializationId) {
++      throw httpError(400, "Bác sĩ không thuộc chuyên khoa đã chọn");
++    }
++  }
++
++  let created;
++  try {
++    created = await waitingListRepository.create({
++      patientId,
++      specializationId: normalizedSpecializationId,
++      doctorId: normalizedDoctorId,
++      anyDoctor: normalizedAnyDoctor,
++      // SEC rủi ro 1.2: bệnh nhân không được tự gán 'urgent' -> luôn 'normal'.
++      priority: "normal",
++    });
++  } catch (error) {
++    // BR-WL-01: partial unique index là lớp phòng thủ cuối, kể cả khi gửi đồng thời.
++    if (isActiveWaitingDuplicate(error)) {
++      throw httpError(
++        409,
++        "Bạn đã có một lượt chờ đang hoạt động cho chuyên khoa này",
++        "ALREADY_IN_WAITING_LIST",
++      );
++    }
++    throw error;
++  }
++
++  return waitingListRepository.findDetailedById(created.id);
++}
++
++module.exports = { registerWaitingList };
+diff --git a/tests/waitlist.test.js b/tests/waitlist.test.js
+new file mode 100644
+index 0000000..66b8a73
+--- /dev/null
++++ b/tests/waitlist.test.js
+@@ -0,0 +1,180 @@
++// CT-01 — Đăng ký danh sách chờ (US-01, US-02; AC-01.1, AC-01.2, AC-01.3; BR-WL-01, BR-WL-02).
++// Test hành vi qua HTTP với PostgreSQL thật, không mock.
++const test = require("node:test");
++const assert = require("node:assert/strict");
++const { app, migrateAndSeed, pool } = require("../server");
++
++// Theo seed: user 1 = bệnh nhân 1, user 3 = bệnh nhân 2, user 2 = staff.
++// Chuyên khoa 1 = Tim mạch (bác sĩ 1, 4), chuyên khoa 2 = Da liễu (bác sĩ 2).
++const PATIENT_USER = 1;
++const OTHER_PATIENT_USER = 3;
++const STAFF_USER = 2;
++const DUPLICATE_MESSAGE = "Bạn đã có một lượt chờ đang hoạt động cho chuyên khoa này";
++
++let server;
++let baseUrl;
++
++async function register(userId, payload) {
++  const response = await fetch(`${baseUrl}/api/waiting-list`, {
++    method: "POST",
++    headers: {
++      "Content-Type": "application/json",
++      ...(userId ? { "X-Demo-User-Id": String(userId) } : {}),
++    },
++    body: JSON.stringify(payload),
++  });
++  return { response, body: await response.json() };
++}
++
++async function countActive(patientId, specializationId) {
++  const result = await pool.query(
++    `select count(*)::int as count from waiting_list
++     where patient_id = $1 and specialization_id = $2 and status in ('waiting', 'notified')`,
++    [patientId, specializationId],
++  );
++  return result.rows[0].count;
++}
++
++test.before(async () => {
++  await migrateAndSeed({ reset: true });
++  server = app.listen(0);
++  await new Promise((resolve) => server.once("listening", resolve));
++  baseUrl = `http://127.0.0.1:${server.address().port}`;
++});
++
++test.beforeEach(async () => {
++  await migrateAndSeed({ reset: true });
++});
++
++test.after(async () => {
++  if (server) {
++    await new Promise((resolve, reject) => {
++      server.close((error) => (error ? reject(error) : resolve()));
++    });
++  }
++  await pool.end();
++});
++
++test("AC-01.1: bệnh nhân đăng ký chờ chuyên khoa với bất kỳ bác sĩ nào", async () => {
++  const { response, body } = await register(PATIENT_USER, { specializationId: 1, anyDoctor: true });
++  assert.equal(response.status, 201);
++  assert.equal(body.data.patientId, 1);
++  assert.equal(body.data.specializationId, 1);
++  assert.equal(body.data.specialization, "Tim mạch");
++  assert.equal(body.data.anyDoctor, true);
++  assert.equal(body.data.doctorId, null);
++  assert.equal(body.data.status, "waiting");
++  assert.equal(body.data.priority, "normal");
++
++  const stored = await pool.query(
++    "select status, priority, abs(extract(epoch from (now() - created_at))) as age from waiting_list where id = $1",
++    [body.data.id],
++  );
++  assert.equal(stored.rows[0].status, "waiting");
++  assert.equal(stored.rows[0].priority, "normal");
++  assert.ok(Number(stored.rows[0].age) < 60, "created_at phải là thời điểm đăng ký");
++});
++
++test("BR-WL-02: không gửi anyDoctor thì mặc định chấp nhận bất kỳ bác sĩ nào", async () => {
++  const { response, body } = await register(PATIENT_USER, { specializationId: 1 });
++  assert.equal(response.status, 201);
++  assert.equal(body.data.anyDoctor, true);
++});
++
++test("AC-01.2: bệnh nhân chỉ định đúng một bác sĩ (anyDoctor = false)", async () => {
++  const { response, body } = await register(PATIENT_USER, {
++    specializationId: 1,
++    doctorId: 1,
++    anyDoctor: false,
++  });
++  assert.equal(response.status, 201);
++  assert.equal(body.data.doctorId, 1);
++  assert.equal(body.data.doctorName, "BS. Phạm Mạnh Hùng");
++  assert.equal(body.data.anyDoctor, false);
++  assert.equal(body.data.status, "waiting");
++});
++
++test("AC-01.2: chỉ định bác sĩ nhưng thiếu doctorId thì bị từ chối", async () => {
++  const { response, body } = await register(PATIENT_USER, { specializationId: 1, anyDoctor: false });
++  assert.equal(response.status, 400);
++  assert.match(body.error, /chọn bác sĩ/);
++  assert.equal(await countActive(1, 1), 0);
++});
++
++test("AC-01.2: bác sĩ không thuộc chuyên khoa đã chọn thì bị từ chối", async () => {
++  const { response, body } = await register(PATIENT_USER, {
++    specializationId: 1,
++    doctorId: 2,
++    anyDoctor: false,
++  });
++  assert.equal(response.status, 400);
++  assert.equal(body.error, "Bác sĩ không thuộc chuyên khoa đã chọn");
++});
++
++test("AC-01.3: đăng ký lần hai cùng chuyên khoa trả ALREADY_IN_WAITING_LIST", async () => {
++  const first = await register(PATIENT_USER, { specializationId: 1 });
++  assert.equal(first.response.status, 201);
++
++  const second = await register(PATIENT_USER, { specializationId: 1, doctorId: 4, anyDoctor: false });
++  assert.equal(second.response.status, 409);
++  assert.equal(second.body.code, "ALREADY_IN_WAITING_LIST");
++  assert.equal(second.body.error, DUPLICATE_MESSAGE);
++  assert.equal(await countActive(1, 1), 1);
++});
++
++test("AC-01.3 (đồng thời): 5 yêu cầu cùng lúc chỉ tạo đúng 1 lượt chờ hoạt động", async () => {
++  const results = await Promise.all(
++    Array.from({ length: 5 }, () => register(PATIENT_USER, { specializationId: 1 })),
++  );
++  const statuses = results.map((item) => item.response.status).sort();
++  assert.deepEqual(statuses, [201, 409, 409, 409, 409]);
++  for (const item of results.filter((r) => r.response.status === 409)) {
++    assert.equal(item.body.code, "ALREADY_IN_WAITING_LIST");
++  }
++  assert.equal(await countActive(1, 1), 1);
++});
++
++test("BR-WL-01: cùng bệnh nhân được chờ ở chuyên khoa khác", async () => {
++  assert.equal((await register(PATIENT_USER, { specializationId: 1 })).response.status, 201);
++  assert.equal((await register(PATIENT_USER, { specializationId: 2 })).response.status, 201);
++});
++
++test("BR-WL-01: bệnh nhân khác vẫn đăng ký được cùng chuyên khoa", async () => {
++  assert.equal((await register(PATIENT_USER, { specializationId: 1 })).response.status, 201);
++  assert.equal((await register(OTHER_PATIENT_USER, { specializationId: 1 })).response.status, 201);
++});
++
++test("BR-WL-01: lượt chờ đã đóng không chặn đăng ký mới cùng chuyên khoa", async () => {
++  const first = await register(PATIENT_USER, { specializationId: 1 });
++  // Mô phỏng lượt chờ đã kết thúc (hủy/hết hạn thuộc task khác) bằng SQL trực tiếp.
++  await pool.query("update waiting_list set status = 'expired' where id = $1", [first.body.data.id]);
++
++  const again = await register(PATIENT_USER, { specializationId: 1 });
++  assert.equal(again.response.status, 201);
++  assert.notEqual(again.body.data.id, first.body.data.id);
++});
++
++test("SEC 1.2: bệnh nhân gửi priority urgent vẫn bị ép về normal", async () => {
++  const { response, body } = await register(PATIENT_USER, { specializationId: 1, priority: "urgent" });
++  assert.equal(response.status, 201);
++  assert.equal(body.data.priority, "normal");
++});
++
++test("Đầu vào: thiếu specializationId hoặc chuyên khoa không tồn tại", async () => {
++  const missing = await register(PATIENT_USER, {});
++  assert.equal(missing.response.status, 400);
++  assert.equal(missing.body.error, "Thiếu specializationId");
++
++  const notFound = await register(PATIENT_USER, { specializationId: 999 });
++  assert.equal(notFound.response.status, 404);
++  assert.equal(notFound.body.error, "Không tìm thấy chuyên khoa");
++});
++
++test("Phân quyền: thiếu tài khoản demo bị 401, staff bị 403 ở CT-01", async () => {
++  const anonymous = await register(null, { specializationId: 1 });
++  assert.equal(anonymous.response.status, 401);
++
++  const staff = await register(STAFF_USER, { specializationId: 1 });
++  assert.equal(staff.response.status, 403);
++  assert.equal(staff.body.error, "Không đủ quyền");
++});

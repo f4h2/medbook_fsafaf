@@ -1,5 +1,5 @@
 import { state } from "../state.js";
-import { api, el, escapeHtml, toast, updateMetric } from "../api.js";
+import { api, el, escapeHtml, toast, today, updateMetric } from "../api.js";
 import { empty, onClick } from "../ui.js";
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -201,6 +201,8 @@ export function renderWaitingForm() {
       (item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`,
     ),
   ].join("");
+  el("waitDate").value = today();
+  el("waitDate").min = today();
   el("waitOnlyDoctor").checked = false;
   syncDoctorField();
   el("waitDoctor").innerHTML = '<option value="">Chọn chuyên khoa trước</option>';
@@ -215,6 +217,7 @@ export async function registerWaiting(event) {
   // để giao diện phản ánh trung thực hành vi của API khi test.
   const body = {};
   if (el("waitSpecialization").value) body.specializationId = Number(el("waitSpecialization").value);
+  if (el("waitDate").value) body.desiredDate = el("waitDate").value;
   if (el("waitOnlyDoctor").checked) {
     body.anyDoctor = false;
     if (el("waitDoctor").value) body.doctorId = Number(el("waitDoctor").value);
@@ -246,6 +249,7 @@ export async function loadMyWaitingList() {
                 <span class="doctor-name">${escapeHtml(item.specialization)}</span>
                 <p class="doctor-meta">
                   ${item.anyDoctor ? "Bác sĩ bất kỳ" : `Chỉ ${escapeHtml(item.doctorName)}`}
+                  · Muốn khám ngày ${escapeHtml(item.desiredDate || "bất kỳ")}
                   · Ưu tiên ${item.priority === "urgent" ? "khẩn" : "thường"}
                   · Đăng ký ${escapeHtml(item.createdAt)} · Mã #${escapeHtml(item.id)}
                 </p>

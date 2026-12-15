@@ -22,6 +22,7 @@ const OFFER_GONE = "Đề xuất đã hết hạn hoặc không còn khả dụn
 
 let server;
 let baseUrl;
+let DAY; // ngày của các slot mẫu "ngày mai" (slot 3, 8; Da liễu slot 5)
 
 async function call(method, path, userId, body) {
   const response = await fetch(`${baseUrl}/api${path}`, {
@@ -36,7 +37,7 @@ async function call(method, path, userId, body) {
 }
 
 async function join(userId, payload = {}) {
-  const { response, body } = await call("POST", "/waiting-list", userId, { specializationId: 1, ...payload });
+  const { response, body } = await call("POST", "/waiting-list", userId, { specializationId: 1, desiredDate: DAY, ...payload });
   assert.equal(response.status, 201, JSON.stringify(body));
   return body.data;
 }
@@ -68,6 +69,7 @@ async function tomorrow() {
 
 test.before(async () => {
   await migrateAndSeed({ reset: true });
+  DAY = (await pool.query("select to_char(date, 'YYYY-MM-DD') as day from slots where id = 3")).rows[0].day;
   server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -218,13 +220,15 @@ test("US-11 (đồng thời): 2 slot cùng trống một lúc, 1 người chờ 
 
 // ───────────── T031: ghép theo lượt chờ ─────────────
 
-test("T031: đăng ký chờ khi bác sĩ còn slot trống -> được đề xuất ngay slot sớm nhất", async () => {
-  // Da liễu (bác sĩ 2) còn slot 5 ngày mai; slot 4 hôm nay có thể đã qua giờ nên chặn đi.
-  await pool.query("update slots set status = 'unavailable' where id = 4");
-  const { body } = await call("POST", "/waiting-list", AN, { specializationId: 2 });
-  assert.equal(body.data.status, "notified");
-  assert.equal(body.data.reservedSlotId, 5);
-  assert.equal(await slotStatus(5), "reserved");
+test("BR-WL-12: đăng ký chờ khi chuyên khoa còn slot trống trong ngày muốn khám -> 409 SLOTS_AVAILABLE", async () => {
+  // Da liễu (bác sĩ 2) còn slot 5 ngày mai.
+  const { response, body } = await call("POST", "/waiting-list", AN, { specializationId: 2, desiredDate: DAY });
+  assert.equal(response.status, 409);
+  assert.equal(body.code, "SLOTS_AVAILABLE");
+  assert.equal(body.error, "Vẫn còn slot trống phù hợp trong ngày muốn khám, vui lòng đặt lịch trực tiếp");
+  assert.equal(await slotStatus(5), "available");
+  const { rows } = await pool.query("select count(*)::int as n from waiting_list where specialization_id = 2");
+  assert.equal(rows[0].n, 0);
 });
 
 test("T031: chỉ định bác sĩ thì chỉ được đề xuất slot của đúng bác sĩ đó", async () => {
@@ -398,7 +402,8 @@ test("R-08: bệnh nhân không chấp nhận/từ chối được đề xuất 
   assert.equal(accept.response.status, 404);
   const decline = await call("POST", `/waiting-list/${an.id}/decline`, LINH, {});
   assert.equal(decline.response.status, 404);
-  const staff = await call("POST", `/waiting-list/${an.id}/accept`, STAFF, {});
+  // Staff chỉ được chấp nhận hộ (T036), không từ chối hộ; muốn bỏ lượt thì dùng "Hủy hộ".
+  const staff = await call("POST", `/waiting-list/${an.id}/decline`, STAFF, {});
   assert.equal(staff.response.status, 403);
   assert.equal((await entry(an.id)).status, "notified");
 });
@@ -508,5 +513,217 @@ test("CT-09: không cho mở lại slot đang tạm giữ thành available", asy
 
   const { response } = await call("PUT", `/slots/${SLOT_DR1_TOMORROW}`, STAFF, { status: "available" });
   assert.equal(response.status, 409);
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
+});
+
+// ───────────── R-01: khoảng đệm 30 phút trước giờ khám ─────────────
+
+/** Dời slot tới đúng `minutes` phút nữa theo giờ phòng khám (giữ nguyên trạng thái). */
+async function moveSlotToMinutesFromNow(slotId, minutes) {
+  await pool.query(
+    `update slots
+     set date = (t.start_at)::date, start_time = (t.start_at)::time, end_time = '23:59:59.999'
+     from (select (now() at time zone 'Asia/Ho_Chi_Minh') + make_interval(mins => $2) as start_at) t
+     where id = $1`,
+    [slotId, minutes],
+  );
+  const { rows } = await pool.query("select to_char(date, 'YYYY-MM-DD') as day from slots where id = $1", [slotId]);
+  return rows[0].day;
+}
+
+test("R-01: slot còn dưới 30 phút tới giờ khám không được ghép khi vừa trống", async () => {
+  const day = await moveSlotToMinutesFromNow(SLOT_DR1_TOMORROW, 29);
+  const an = await join(AN, { desiredDate: day });
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  assert.equal((await entry(an.id)).status, "waiting");
+  // Slot vẫn trống để ai đến kịp thì tự đặt.
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "available");
+});
+
+test("R-01: slot còn hơn 30 phút tới giờ khám vẫn được ghép", async () => {
+  const day = await moveSlotToMinutesFromNow(SLOT_DR1_TOMORROW, 31);
+  const an = await join(AN, { desiredDate: day });
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  assert.equal((await entry(an.id)).status, "notified");
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
+});
+
+test("R-01: tiến trình quét cũng bỏ qua slot cận giờ", async () => {
+  const day = await moveSlotToMinutesFromNow(SLOT_DR1_TOMORROW, 29);
+  const an = await join(AN, { desiredDate: day }); // slot đang có người đặt nên được phép chờ
+  assert.equal(an.status, "waiting");
+
+  // Slot trống mà không qua luồng ghép (ví dụ dữ liệu cũ trước khi nâng cấp).
+  await pool.query("update appointments set status = 'cancelled' where slot_id = $1", [SLOT_DR1_TOMORROW]);
+  await pool.query("update slots set status = 'available' where id = $1", [SLOT_DR1_TOMORROW]);
+  assert.equal(await waitingListService.matchPendingEntries(), 0);
+
+  assert.equal(await moveSlotToMinutesFromNow(SLOT_DR1_TOMORROW, 31), day);
+  assert.equal(await waitingListService.matchPendingEntries(), 1);
+  assert.equal((await entry(an.id)).reserved_slot_id, SLOT_DR1_TOMORROW);
+});
+
+// ───────────── T036: staff chấp nhận hộ ─────────────
+
+test("T036: staff chấp nhận hộ -> lịch thuộc về bệnh nhân, lưu tài khoản staff đã bấm", async () => {
+  const an = await join(AN);
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  const { response, body } = await call("POST", `/waiting-list/${an.id}/accept`, STAFF, {});
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.data.entry.status, "accepted");
+  assert.equal(body.data.entry.acceptedBy, STAFF);
+  assert.equal(body.data.appointment.patientId, 1);
+  assert.equal(body.data.appointment.slotId, SLOT_DR1_TOMORROW);
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "booked");
+});
+
+test("T036: bệnh nhân tự chấp nhận thì lưu tài khoản của chính bệnh nhân", async () => {
+  const an = await join(AN);
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  const { body } = await call("POST", `/waiting-list/${an.id}/accept`, AN, {});
+  assert.equal(body.data.entry.acceptedBy, AN);
+});
+
+test("T036: staff cũng không chấp nhận được đề xuất hết hạn, chưa có đề xuất hoặc không tồn tại", async () => {
+  const an = await join(AN);
+  const waiting = await call("POST", `/waiting-list/${an.id}/accept`, STAFF, {});
+  assert.equal(waiting.response.status, 409);
+
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+  await pool.query("update waiting_list set expires_at = now() - interval '1 second' where id = $1", [an.id]);
+  const late = await call("POST", `/waiting-list/${an.id}/accept`, STAFF, {});
+  assert.equal(late.response.status, 409);
+  assert.equal(late.body.code, "OFFER_NOT_AVAILABLE");
+  assert.equal(late.body.error, OFFER_GONE);
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
+
+  const missing = await call("POST", "/waiting-list/999999/accept", STAFF, {});
+  assert.equal(missing.response.status, 404);
+});
+
+test("T036 (đồng thời): staff và bệnh nhân cùng bấm chấp nhận chỉ tạo 1 lịch hẹn", async () => {
+  const an = await join(AN);
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  const results = await Promise.all([
+    call("POST", `/waiting-list/${an.id}/accept`, STAFF, {}),
+    call("POST", `/waiting-list/${an.id}/accept`, AN, {}),
+  ]);
+  assert.deepEqual(results.map((item) => item.response.status).sort(), [200, 409]);
+  const { rows } = await pool.query(
+    "select count(*)::int as total from appointments where slot_id = $1 and status = 'booked'",
+    [SLOT_DR1_TOMORROW],
+  );
+  assert.equal(rows[0].total, 1);
+});
+
+// ───────────── T039: desiredDate — chỉ ghép slot đúng ngày muốn khám ─────────────
+
+async function dayAfter() {
+  const { rows } = await pool.query("select to_char($1::date + 1, 'YYYY-MM-DD') as day", [DAY]);
+  return rows[0].day;
+}
+
+test("T039: slot trống ở ngày khác ngày muốn khám thì không được ghép", async () => {
+  const an = await join(AN, { desiredDate: await dayAfter() });
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  assert.equal((await entry(an.id)).status, "waiting");
+  assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "available");
+});
+
+test("T039: bỏ qua người khác ngày, chọn người đúng ngày dù đăng ký sau", async () => {
+  const an = await join(AN, { desiredDate: await dayAfter() });
+  const linh = await join(LINH); // muốn khám đúng ngày của slot
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  assert.equal((await entry(an.id)).status, "waiting");
+  assert.equal((await entry(linh.id)).status, "notified");
+  assert.equal((await entry(linh.id)).reserved_slot_id, SLOT_DR1_TOMORROW);
+});
+
+test("T039 + BR-WL-12: còn slot trống đúng ngày thì bị từ chối, ngày khác không có slot thì được chờ", async () => {
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW); // chưa ai chờ nên slot vẫn available
+
+  const same = await call("POST", "/waiting-list", LINH, { specializationId: 1, desiredDate: DAY });
+  assert.equal(same.response.status, 409);
+  assert.equal(same.body.code, "SLOTS_AVAILABLE");
+
+  const other = await join(AN, { desiredDate: await dayAfter() });
+  assert.equal(other.status, "waiting");
+});
+
+test("T039: tiến trình quét cũng chỉ ghép slot đúng ngày; lượt hoàn trả vẫn giữ ngày muốn khám", async () => {
+  const an = await join(AN, { desiredDate: await dayAfter() });
+  const linh = await join(LINH);
+  assert.equal(linh.status, "waiting");
+  await pool.query("update appointments set status = 'cancelled' where slot_id = $1", [SLOT_DR1_TOMORROW]);
+  await pool.query("update slots set status = 'available' where id = $1", [SLOT_DR1_TOMORROW]);
+
+  // Chỉ Linh (đúng ngày) được ghép; An muốn ngày khác nên vẫn chờ.
+  assert.equal(await waitingListService.matchPendingEntries(), 1);
+  assert.equal((await entry(linh.id)).status, "notified");
+  const blocked = await call("PUT", `/slots/${SLOT_DR1_TOMORROW}`, STAFF, { status: "unavailable" });
+  assert.equal(blocked.response.status, 200);
+
+  const restored = await pool.query("select status, priority, to_char(desired_date, 'YYYY-MM-DD') as day from waiting_list where id = $1", [linh.id]);
+  assert.equal(restored.rows[0].status, "waiting");
+  assert.equal(restored.rows[0].priority, "urgent");
+  assert.equal(restored.rows[0].day, DAY);
+  assert.equal((await entry(an.id)).status, "waiting");
+});
+
+// ───────────── R9: lượt chờ quá ngày muốn khám ─────────────
+
+/** API không cho đăng ký ngày quá khứ nên đẩy ngày về quá khứ bằng SQL (giờ phòng khám). */
+async function setDesiredDateDaysAgo(id, days) {
+  await pool.query(
+    "update waiting_list set desired_date = (now() at time zone 'Asia/Ho_Chi_Minh')::date - $2::int where id = $1",
+    [id, days],
+  );
+}
+
+test("R9: lượt 'waiting' đã qua ngày muốn khám được đóng 'expired'; lượt hôm nay và lượt cũ không ngày thì giữ", async () => {
+  const past = await join(AN);
+  const today = await join(LINH, { desiredDate: (await pool.query("select to_char(now() at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') as d")).rows[0].d });
+  const legacy = await join(HUY);
+  await setDesiredDateDaysAgo(past.id, 1);
+  await pool.query("update waiting_list set desired_date = null where id = $1", [legacy.id]);
+
+  assert.equal(await waitingListService.expireStaleWaitingEntries(), 1);
+  assert.equal((await entry(past.id)).status, "expired");
+  assert.equal((await entry(today.id)).status, "waiting");
+  assert.equal((await entry(legacy.id)).status, "waiting");
+  // Chạy lại không đóng thêm lượt nào.
+  assert.equal(await waitingListService.expireStaleWaitingEntries(), 0);
+});
+
+test("R9: sau khi lượt quá ngày bị đóng, bệnh nhân đăng ký lại được chuyên khoa đó", async () => {
+  const old = await join(AN);
+  await setDesiredDateDaysAgo(old.id, 2);
+
+  // Trước khi đóng, chỉ mục chống trùng vẫn giữ chỗ nên đăng ký lại bị từ chối.
+  const blocked = await call("POST", "/waiting-list", AN, { specializationId: 1, desiredDate: DAY });
+  assert.equal(blocked.response.status, 409);
+  assert.equal(blocked.body.code, "ALREADY_IN_WAITING_LIST");
+
+  await waitingListService.expireStaleWaitingEntries();
+  const again = await join(AN);
+  assert.equal(again.status, "waiting");
+  assert.notEqual(again.id, old.id);
+});
+
+test("R9: đề xuất đang mở ('notified') không bị đóng dù ngày muốn khám đã qua", async () => {
+  const an = await join(AN);
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+  assert.equal((await entry(an.id)).status, "notified");
+  await setDesiredDateDaysAgo(an.id, 1);
+
+  assert.equal(await waitingListService.expireStaleWaitingEntries(), 0);
+  assert.equal((await entry(an.id)).status, "notified");
   assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
 });

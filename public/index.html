@@ -219,6 +219,10 @@
                   <span class="field-label">Chuyên khoa</span>
                   <select id="waitSpecialization"></select>
                 </label>
+                <label class="field">
+                  <span class="field-label">Ngày muốn khám</span>
+                  <input id="waitDate" type="date" />
+                </label>
                 <label class="wait-check">
                   <input id="waitOnlyDoctor" type="checkbox" />
                   <span>Chỉ khám đúng một bác sĩ (mặc định: bác sĩ nào cũng được)</span>
@@ -318,6 +322,35 @@
                 <button id="refreshStaffWaiting" class="btn btn--quiet" type="button">Tải lại</button>
               </div>
             </header>
+            <!-- AC-01.4 / US-07: lễ tân đăng ký chờ hộ bệnh nhân, có thể đánh dấu khẩn -->
+            <form id="staffWaitForm" class="newslot">
+              <label class="field">
+                <span class="field-label">Bệnh nhân</span>
+                <select id="staffWaitPatient"></select>
+              </label>
+              <label class="field">
+                <span class="field-label">Chuyên khoa</span>
+                <select id="staffWaitSpecialization"></select>
+              </label>
+              <label class="field">
+                <span class="field-label">Ngày muốn khám</span>
+                <input id="staffWaitDate" type="date" />
+              </label>
+              <label class="wait-check">
+                <input id="staffWaitOnlyDoctor" type="checkbox" />
+                <span>Chỉ khám đúng một bác sĩ</span>
+              </label>
+              <label id="staffWaitDoctorField" class="field hidden">
+                <span class="field-label">Bác sĩ</span>
+                <select id="staffWaitDoctor"></select>
+              </label>
+              <label class="wait-check">
+                <input id="staffWaitUrgent" type="checkbox" />
+                <span>Ca khẩn cấp (được xét trước)</span>
+              </label>
+              <button type="submit" class="btn btn--primary btn--block">Đăng ký hộ</button>
+              <div id="staffWaitResult" class="wait-result hidden" role="status" aria-live="polite"></div>
+            </form>
             <div id="staffWaitingList" class="doctors"></div>
           </section>
         </section>

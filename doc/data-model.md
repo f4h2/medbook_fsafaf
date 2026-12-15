@@ -230,9 +230,9 @@ CHECK (type   IN ('in_person', 'online'))
 
 Cộng thêm một unique index đặc biệt, giải thích ngay dưới đây.
 
-### 3.7. Bảng `waiting_list` - Danh sách chờ (CT-01, tuần 3)
+### 3.7. Bảng `waiting_list` - Danh sách chờ (CT-01 → CT-11, tuần 3)
 
-Thêm bởi coding task CT-01 (`specs/001-waitlist/`). DDL theo Architecture Blueprint tuần 2 mục 3.2, riêng `patient_id` tham chiếu `patients(id)` theo codebase (Blueprint ghi `users(id)` - đang chờ xác nhận).
+Thêm bởi coding task CT-01 và mở rộng ở các task sau (`specs/001-waitlist/`). DDL theo Architecture Blueprint tuần 2 mục 3.2, riêng `patient_id` tham chiếu `patients(id)` theo codebase (Blueprint ghi `users(id)`; nhóm đã chốt giữ `patients(id)`, Q13).
 
 | Cột | Kiểu | NULL? | Mặc định | Khóa | Ý nghĩa |
 | --- | --- | --- | --- | --- | --- |
@@ -246,6 +246,8 @@ Thêm bởi coding task CT-01 (`specs/001-waitlist/`). DDL theo Architecture Blu
 | `reserved_slot_id` | `integer` | Có | - | FK → `slots.id` (set null) | Slot đang tạm giữ (dùng ở task sau) |
 | `notified_at`, `expires_at` | `timestamptz` | Có | - | | Mốc đề xuất và hạn 15 phút (dùng ở task sau) |
 | `created_by` | `integer` | Có | - | FK → `users.id` (set null) | Tài khoản tạo lượt chờ: bệnh nhân hoặc staff đăng ký hộ (CT-02, AC-01.4) |
+| `accepted_by` | `integer` | Có | - | FK → `users.id` (set null) | Tài khoản bấm chấp nhận đề xuất: bệnh nhân hoặc staff chấp nhận hộ (T036) |
+| `desired_date` | `date` | Có | - | | Ngày bệnh nhân muốn khám; chỉ ghép slot đúng ngày (BR-WL-11, T039). `NULL` ở lượt chờ tạo trước đó = ngày nào cũng được |
 | `created_at`, `updated_at` | `timestamptz` | Không | `now()` | | Thời điểm tạo (FIFO) / cập nhật |
 
 **Ràng buộc:** `uq_patient_active_waiting` - partial unique index trên `(patient_id, specialization_id) WHERE status IN ('waiting', 'notified')`: mỗi bệnh nhân tối đa 1 lượt chờ hoạt động mỗi chuyên khoa (BR-WL-01). Vòng đời: `waiting` → `notified` (được đề xuất slot, `reserved_slot_id`, `expires_at = now() + 15 phút`) → `accepted` / `declined` / `expired`; `waiting`/`notified` → `cancelled`; `notified` → `waiting` (ưu tiên `urgent`) khi bác sĩ hủy slot (BR-WL-08). `uq_waiting_reserved_slot` (partial unique trên `reserved_slot_id WHERE status = 'notified'`): một slot chỉ đề xuất cho một lượt chờ.

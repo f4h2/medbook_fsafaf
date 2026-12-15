@@ -11,7 +11,11 @@ const waitingListRepository = require("../repositories/waitingListRepository");
 // Q1 (RequirementClarificationLog): thời hạn phản hồi đề xuất là 15 phút.
 const OFFER_MINUTES = 15;
 
-// T032: "slot còn ở tương lai" tính theo giờ phòng khám, không theo giờ UTC của DB.
+// R-01 (chốt 15/12/2026): chỉ đề xuất slot còn cách giờ khám ít nhất 30 phút để bệnh nhân
+// kịp đến. Slot cận giờ hơn vẫn 'available', ai cũng tự đặt được.
+const MIN_LEAD_MINUTES = 30;
+
+// T032: khoảng cách tới giờ khám tính theo giờ phòng khám, không theo giờ UTC của DB.
 const { CLINIC_TIMEZONE } = require("../config");
 
 /**
@@ -19,9 +23,9 @@ const { CLINIC_TIMEZONE } = require("../config");
  * @returns {Promise<number|null>} id lượt chờ được đề xuất, hoặc null nếu không ghép.
  */
 async function matchSlot(client, slotId) {
-  const slot = await slotRepository.findForMatching(client, slotId, CLINIC_TIMEZONE);
-  // Chỉ ghép slot đang trống và còn ở tương lai (US-05).
-  if (!slot || slot.status !== "available" || !slot.is_future) return null;
+  const slot = await slotRepository.findForMatching(client, slotId, CLINIC_TIMEZONE, MIN_LEAD_MINUTES);
+  // Chỉ ghép slot đang trống và chưa quá cận giờ (US-05, R-01).
+  if (!slot || slot.status !== "available" || !slot.has_lead_time) return null;
 
   const candidate = await waitingListRepository.findMatchCandidate(client, slot);
   // AC-02.4: không ai phù hợp -> slot giữ 'available' để đặt tự do.
@@ -41,7 +45,12 @@ async function matchEntry(client, entryId) {
   const entry = await waitingListRepository.findWaitingForMatch(client, entryId);
   if (!entry) return null;
 
-  const slot = await slotRepository.findAvailableForEntry(client, entry, CLINIC_TIMEZONE);
+  const slot = await slotRepository.findAvailableForEntry(
+    client,
+    entry,
+    CLINIC_TIMEZONE,
+    MIN_LEAD_MINUTES,
+  );
   if (!slot) return null;
 
   await slotRepository.updateStatus(client, slot.id, "reserved");
@@ -49,4 +58,4 @@ async function matchEntry(client, entryId) {
   return slot.id;
 }
 
-module.exports = { matchSlot, matchEntry, OFFER_MINUTES, CLINIC_TIMEZONE };
+module.exports = { matchSlot, matchEntry, OFFER_MINUTES, MIN_LEAD_MINUTES, CLINIC_TIMEZONE };
