@@ -727,3 +727,38 @@ test("R9: đề xuất đang mở ('notified') không bị đóng dù ngày mu�
   assert.equal((await entry(an.id)).status, "notified");
   assert.equal(await slotStatus(SLOT_DR1_TOMORROW), "reserved");
 });
+
+// ───────────── BR-WL-03 (Q18): chỉ định đúng bác sĩ đứng trước FIFO ─────────────
+
+test("BR-WL-03: cùng mức ưu tiên, người chỉ định đúng bác sĩ của slot được chọn trước dù đăng ký sau", async () => {
+  const anyDoctor = await join(LINH); // bác sĩ bất kỳ, đăng ký trước
+  const specific = await join(AN, { anyDoctor: false, doctorId: 1 }); // đúng bác sĩ 1, đăng ký sau
+  await pool.query("update waiting_list set created_at = now() - interval '2 hours' where id = $1", [anyDoctor.id]);
+  await pool.query("update waiting_list set created_at = now() - interval '1 hour' where id = $1", [specific.id]);
+
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW); // slot của bác sĩ 1
+
+  assert.equal((await entry(specific.id)).status, "notified");
+  assert.equal((await entry(specific.id)).reserved_slot_id, SLOT_DR1_TOMORROW);
+  assert.equal((await entry(anyDoctor.id)).status, "waiting");
+});
+
+test("BR-WL-03: urgent vẫn đứng trước người chỉ định đúng bác sĩ", async () => {
+  const specific = await join(AN, { anyDoctor: false, doctorId: 1 }); // normal, đúng bác sĩ 1
+  const urgent = await join(STAFF, { patientId: 2, priority: "urgent" }); // urgent, bác sĩ bất kỳ, đăng ký sau
+
+  await freeSlotByCancellation(SLOT_DR1_TOMORROW);
+
+  assert.equal((await entry(urgent.id)).status, "notified");
+  assert.equal((await entry(specific.id)).status, "waiting");
+});
+
+test("BR-WL-03: slot của bác sĩ khác thì người chỉ định bác sĩ 1 không đủ điều kiện, người chờ bác sĩ bất kỳ được chọn", async () => {
+  const anyDoctor = await join(LINH);
+  const specific = await join(AN, { anyDoctor: false, doctorId: 1 });
+
+  await freeSlotByCancellation(SLOT_DR4_TOMORROW); // slot của bác sĩ 4
+
+  assert.equal((await entry(anyDoctor.id)).status, "notified");
+  assert.equal((await entry(specific.id)).status, "waiting");
+});

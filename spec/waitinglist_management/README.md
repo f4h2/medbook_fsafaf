@@ -2,7 +2,7 @@
 
 Tài liệu của chức năng **Dynamic Appointment Rescheduling & Waiting List Management** của MedBook, xếp theo giai đoạn làm việc: yêu cầu → kiến trúc → hiện thực → kiểm thử.
 
-Trạng thái (16/12/2026): đã hiện thực toàn bộ CT-01 → CT-11 và T031 → T040; `npm test` 89/89 đạt. Code review đã phủ toàn bộ, R9 đã sửa; còn Major R2 chưa xử lý (xem [`testing/review-report.md`](testing/review-report.md), [`testing/development-handoff.md`](testing/development-handoff.md)).
+Trạng thái (16/12/2026): đã hiện thực toàn bộ CT-01 → CT-11 và T031 → T040; `npm test` 92/92 đạt. Code review đã phủ toàn bộ, R9 đã sửa; còn Major R2 chưa xử lý (xem [`testing/review-report.md`](testing/review-report.md), [`testing/development-handoff.md`](testing/development-handoff.md)).
 
 ## Cấu trúc
 
@@ -29,9 +29,9 @@ Trạng thái (16/12/2026): đã hiện thực toàn bộ CT-01 → CT-11 và T0
 | File | Nội dung |
 | --- | --- |
 | [test-cases-tu-acceptance-criteria.md](testing/test-cases-tu-acceptance-criteria.md) | Test case Given–When–Then suy ra từ AC, gắn với test tự động |
-| [unit-test-report.md](testing/unit-test-report.md) | 89 test theo scenario, bảng bao phủ AC/BR, phần chưa kiểm thử |
+| [unit-test-report.md](testing/unit-test-report.md) | 92 test theo scenario, bảng bao phủ AC/BR, phần chưa kiểm thử |
 | [review-report.md](testing/review-report.md) | Code review hai đợt: CT-01 (R1 → R8) và phần còn lại (R9 → R19) |
-| [development-handoff.md](testing/development-handoff.md) | Đánh giá 6 tiêu chí, known issues K1 → K15, kết luận gửi QA |
+| [development-handoff.md](testing/development-handoff.md) | Đánh giá 6 tiêu chí, known issues K1 → K17, kết luận gửi QA |
 
 ## `prompts/`
 

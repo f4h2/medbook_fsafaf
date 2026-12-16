@@ -6,6 +6,7 @@
 **Ngày thực hiện**: 26/11/2026  
 
 > **Cập nhật 15/12/2026:** Blueprint đã sửa theo mã nguồn hiện tại: tên file/hàm, DDL, API, định dạng lỗi, mã BR/AC. Khác biệt đáng chú ý so với bản 26/11/2026: logic ghép nối nằm ở `src/domain/slotMatching.js` (các service không gọi chéo nhau, theo constitution III); `patient_id` tham chiếu `patients(id)`; thêm cột `created_by`, `accepted_by`, index `uq_waiting_reserved_slot` và endpoint `GET /api/waiting-list`.
+> **Cập nhật 16/12/2026:** thứ tự ghép đổi thành `Urgent > Doctor Match > FIFO` (Q18).
 
 ---
 
@@ -49,7 +50,7 @@ Hệ thống tuân thủ kiến trúc phân tầng 3 lớp (3-tier Layered Archi
 │ 3. TẦNG REPOSITORIES (Raw Parameterized SQL Data Access):              │
 │    • src/repositories/waitingListRepository.js [NEW]                   │
 │      - Truy vấn CRUD bảng waiting_list                                 │
-│      - findMatchCandidate(): Urgent > FIFO > Doctor Match,             │
+│      - findMatchCandidate(): Urgent > Doctor Match > FIFO,             │
 │        kèm FOR UPDATE SKIP LOCKED                                      │
 │    • src/repositories/slotRepository.js        [EXTEND]                │
 │      - findForUpdate(), findForMatching(), releaseReserved()           │
@@ -132,7 +133,7 @@ Ngoài luồng trên, khi bệnh nhân **vừa đăng ký**: nếu còn slot tr�
 | **1** | **Bệnh nhân A** | Gửi yêu cầu hủy lịch hẹn khám hiện tại | `POST /api/appointments/:id/cancel` | **Input:** `appointmentId`<br>**Output:** `{ data: <lịch hẹn> }` | Lịch hẹn chuyển sang `cancelled` |
 | **2** | **`appointmentService`** | Hủy lịch hẹn, giải phóng slot về trạng thái khả dụng | Database Update | **Input:** `appointmentId`<br>**Output:** `slotId` được giải phóng | `slots.status = 'available'` |
 | **3** | **`appointmentService`** | Gọi ghép danh sách chờ cho slot vừa trống | `matchSlot(client, slotId)` trong cùng transaction | **Input:** `slotId` | Không đổi state |
-| **4** | **`slotMatching`** | Thực thi thuật toán ưu tiên 3 tầng (`Urgent > FIFO > Doctor Match`) để tìm ứng viên tốt nhất | SQL Query với `FOR UPDATE SKIP LOCKED` | **Input:** `slotId`, `specializationId`<br>**Output:** Bản ghi của Bệnh nhân B | `waiting_list` của ứng viên được lock dòng |
+| **4** | **`slotMatching`** | Thực thi thuật toán ưu tiên 3 tầng (`Urgent > Doctor Match > FIFO`) để tìm ứng viên tốt nhất | SQL Query với `FOR UPDATE SKIP LOCKED` | **Input:** `slotId`, `specializationId`<br>**Output:** Bản ghi của Bệnh nhân B | `waiting_list` của ứng viên được lock dòng |
 | **5** | **`slotMatching`** | Khóa tạm slot sang `reserved` và ghi nhận đề xuất đếm ngược 15 phút | Transaction Commit | **Input:** `slotId`, `patientB_id`<br>**Output:** `expires_at = NOW() + 15m` | • `slots.status = 'reserved'`<br>• `waiting_list.status = 'notified'` |
 | **6** | **Bệnh nhân B** | Truy cập hệ thống hoặc làm mới trang, nhìn thấy banner đề xuất kèm đồng hồ đếm ngược | `GET /api/waiting-list/my` | **Input:** Header `X-Demo-User-Id`<br>**Output:** Thông tin slot và thời gian đếm ngược còn lại | Không đổi state |
 | **7** | **Bệnh nhân B** | Bấm nút "Chấp nhận" trước khi hết 15 phút | `POST /api/waiting-list/:id/accept` | **Input:** `waitingListId`<br>**Output:** Lịch hẹn chính thức mới | Khởi tạo Transaction có khóa `SELECT ... FOR UPDATE` |
@@ -199,7 +200,7 @@ CREATE TABLE IF NOT EXISTS waiting_list (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Index tối ưu hóa thuật toán ghép nối ưu tiên 3 tầng: Urgent > FIFO > Doctor Match
+-- Index tối ưu hóa thuật toán ghép nối ưu tiên 3 tầng: Urgent > Doctor Match > FIFO
 CREATE INDEX IF NOT EXISTS idx_waiting_list_matching 
   ON waiting_list (specialization_id, status, priority DESC, created_at ASC);
 

@@ -207,7 +207,7 @@ Tất cả endpoint dùng JSON và prefix `/api`.
 | POST | `/api/waiting-list/:id/decline` | patient | Từ chối đề xuất; slot chuyển ngay cho người kế tiếp |
 | DELETE | `/api/waiting-list/:id` | patient, staff | Hủy lượt chờ `waiting`/`notified`; bệnh nhân chỉ hủy lượt của mình (lượt của người khác trả 404), lượt đã đóng trả 409 `WAITING_LIST_NOT_ACTIVE` |
 
-**Ghép nối tự động (CT-06):** mỗi khi slot trở thành trống (hủy lịch, staff mở lại hoặc tạo slot, từ chối, quá hạn, hủy lượt đang có đề xuất), hệ thống chọn người chờ phù hợp (`urgent` → FIFO → đúng bác sĩ, bỏ qua người trùng lịch; chỉ xét slot còn cách giờ khám ít nhất 30 phút), chuyển slot sang `reserved` và lượt chờ sang `notified` với hạn 15 phút. Tiến trình nền quét đề xuất quá hạn mỗi 60 giây (`SWEEP_INTERVAL_MS`). Staff `PUT /api/slots/:id { status: "unavailable" }` với slot `reserved` sẽ hoàn trả lượt chờ về `waiting` với ưu tiên `urgent`.
+**Ghép nối tự động (CT-06):** mỗi khi slot trở thành trống (hủy lịch, staff mở lại hoặc tạo slot, từ chối, quá hạn, hủy lượt đang có đề xuất), hệ thống chọn người chờ phù hợp (`urgent` → đúng bác sĩ chỉ định → FIFO, bỏ qua người trùng lịch; chỉ xét slot còn cách giờ khám ít nhất 30 phút), chuyển slot sang `reserved` và lượt chờ sang `notified` với hạn 15 phút. Tiến trình nền quét đề xuất quá hạn mỗi 60 giây (`SWEEP_INTERVAL_MS`). Staff `PUT /api/slots/:id { status: "unavailable" }` với slot `reserved` sẽ hoàn trả lượt chờ về `waiting` với ưu tiên `urgent`.
 
 ## 11. Frontend
 

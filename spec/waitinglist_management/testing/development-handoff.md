@@ -41,7 +41,7 @@ Các thay đổi sau CT-01 nằm trong working tree hoặc các commit mới hơ
 | --- | --- | --- | --- |
 | 1 | Coding task được thực hiện đúng phạm vi | **Đạt** | CT-01 → CT-11 và T031 → T040 khớp `task-plan.md` và `tasks.md` (40/40 task tick); `tests/api.test.js` không đổi; ngoài phạm vi: Push/SMS (US-12 → 14), đăng nhập bác sĩ |
 | 2 | BR và AC liên quan đã được hiện thực | **Đạt** | AC-01.1 → 03.5 cùng AC-01.6, 01.7 (week4) và BR-WL-01 → 13; bảng bao phủ ở `unit-test-report.md` mục 4 và `test-cases-tu-acceptance-criteria.md` |
-| 3 | Unit Tests đã được thực thi và đạt yêu cầu | **Đạt, kèm lưu ý** | `npm test`: **89 tests · 89 pass · 0 fail** trên `postgres:16-alpine` (16/12/2026); `npm run lint`: exit 0. Lưu ý: chưa có test giao diện tự động |
+| 3 | Unit Tests đã được thực thi và đạt yêu cầu | **Đạt, kèm lưu ý** | `npm test`: **92 tests · 92 pass · 0 fail** trên `postgres:16-alpine` (16/12/2026); `npm run lint`: exit 0. Lưu ý: chưa có test giao diện tự động |
 | 4 | Code Review đã hoàn thành | **Đạt** | `review-report.md` đợt 1 (CT-01, R1 → R8) và đợt 2 ngày 16/12/2026 (phần còn lại, R9 → R19). Đợt 2 xác minh bằng đọc mã, chưa tái hiện từng issue bằng test |
 | 5 | Không còn Critical Issue chưa được xử lý | **Đạt, kèm 1 Major còn mở** | Không có Critical. R9 (lượt chờ quá ngày chặn đăng ký lại) đã sửa ngày 16/12/2026 kèm 3 test. Còn Major R2 (lỗi 500 lộ thông điệp DB, có từ trước). D1 của `speckit-analyze` đã được tránh nhờ `domain/slotMatching.js` |
 | 6 | Hạn chế, giả định, rủi ro còn lại đã được ghi nhận | **Đạt** | Mục 6 dưới đây, `coding-log.md` mục 6 và 7, `unit-test-report.md` mục 7, `review-report.md` mục 8 |
@@ -50,7 +50,7 @@ Các thay đổi sau CT-01 nằm trong working tree hoặc các commit mới hơ
 
 - Phân rã feature thành 11 coding task, chạy `speckit-analyze`, làm CT-01 trước rồi toàn bộ các task còn lại.
 - Hiện thực theo `Route → Service → Repository`, SQL tham số hóa, migration idempotent; ghép nối đặt ở module domain dùng chung.
-- 89 test hành vi, gồm các test đồng thời: đăng ký trùng, chấp nhận đề xuất, staff và bệnh nhân cùng chấp nhận, tạo slot trùng giờ, hai slot cùng trống.
+- 92 test hành vi, gồm các test đồng thời: đăng ký trùng, chấp nhận đề xuất, staff và bệnh nhân cùng chấp nhận, tạo slot trùng giờ, hai slot cùng trống.
 - Giao diện cho bệnh nhân và nhân viên; tài liệu `doc/`, `specs/` và `specification/` cập nhật theo mã nguồn.
 - Nhóm đã chốt các điểm còn mở ngày 15/12/2026 (Q8 → Q17) và code đã theo các quyết định đó.
 
@@ -74,12 +74,13 @@ Các thay đổi sau CT-01 nằm trong working tree hoặc các commit mới hơ
 | K14 | Chưa có API đổi mức ưu tiên sau khi tạo, chưa phân trang danh sách chờ | Ngoài phạm vi MVP |
 | K15 | Chưa có test tự động cho giao diện, cho vòng lặp và hành vi khởi động của sweeper | Kiểm tra thủ công theo hướng dẫn |
 | K16 | Lượt chờ quá ngày muốn khám bị đóng thành `expired` tối đa khoảng 60 giây sau nửa đêm theo giờ phòng khám; bệnh nhân không nhận thông báo riêng (R9 đã sửa) | Sau đó bệnh nhân đăng ký lại được chuyên khoa đó |
+| K17 | Thứ tự ghép là `urgent` → bác sĩ chỉ định → FIFO (Q18). Đường sweeper ghép lượt còn sót (`matchPendingEntries`) duyệt theo lượt chờ nên chưa áp dụng bậc bác sĩ | Chỉ ảnh hưởng slot trống không đi qua luồng ghép chính (dữ liệu cũ) |
 
 ## 7. Kết luận của AI
 
 **Đề xuất: PASS có điều kiện — chuyển QA được; còn một quyết định về R2.**
 
-Lý do: tiêu chí 1 → 4 và 6 đạt với bằng chứng (89/89 test trên PostgreSQL 16, lint sạch, review hai đợt); tiêu chí 5 đạt vì không có Critical và R9 đã được sửa. Điều kiện: nhóm quyết định xử lý R2 (lỗi 500 trả nguyên thông điệp DB, có từ trước, ảnh hưởng 16 endpoint cũ) hoặc ghi nhận chấp nhận rủi ro. Các issue Minor R10 → R19 không chặn bàn giao.
+Lý do: tiêu chí 1 → 4 và 6 đạt với bằng chứng (92/92 test trên PostgreSQL 16, lint sạch, review hai đợt); tiêu chí 5 đạt vì không có Critical và R9 đã được sửa. Điều kiện: nhóm quyết định xử lý R2 (lỗi 500 trả nguyên thông điệp DB, có từ trước, ảnh hưởng 16 endpoint cũ) hoặc ghi nhận chấp nhận rủi ro. Các issue Minor R10 → R19 không chặn bàn giao.
 
 ## 8. Quyết định cuối cùng của Human
 
@@ -95,9 +96,9 @@ Lý do: tiêu chí 1 → 4 và 6 đạt với bằng chứng (89/89 test trên P
 | --- | --- |
 | Coding task có được thực hiện đúng phạm vi đã lựa chọn không? | Có (tiêu chí 1): toàn bộ CT-01 → CT-11 và T031 → T040. |
 | BR và AC liên quan đã được hiện thực chưa? | Có (tiêu chí 2). |
-| Unit Tests đã được thực thi và đạt yêu cầu chưa? | Có — 89/89 PASS trên PostgreSQL 16 (tiêu chí 3); giao diện chưa có test tự động. |
+| Unit Tests đã được thực thi và đạt yêu cầu chưa? | Có — 92/92 PASS trên PostgreSQL 16 (tiêu chí 3); giao diện chưa có test tự động. |
 | Code Review đã hoàn thành chưa? | Có: đợt 1 cho CT-01, đợt 2 (16/12/2026) cho phần còn lại; R9 đã sửa, còn R2 là Major chưa xử lý. |
-| Có Critical Issue hoặc rủi ro nào ngăn cản bàn giao sang QA không? | Không có Critical; K1 → K16 không chặn. |
-| Những hạn chế hoặc vấn đề nào QA cần biết trước khi kiểm thử? | Mục 6 (K1 → K16). |
+| Có Critical Issue hoặc rủi ro nào ngăn cản bàn giao sang QA không? | Không có Critical; K1 → K17 không chặn. |
+| Những hạn chế hoặc vấn đề nào QA cần biết trước khi kiểm thử? | Mục 6 (K1 → K17). |
 
 Quyết định của Human: ☐ Chấp nhận ☐ Điều chỉnh ☐ Từ chối — (chờ nhóm xác nhận)

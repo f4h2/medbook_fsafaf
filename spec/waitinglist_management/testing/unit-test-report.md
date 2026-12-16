@@ -1,6 +1,6 @@
 # Bước 3 — AI-Assisted Unit Testing: Unit Test Report cho toàn bộ chức năng Danh sách chờ
 
-> **Cập nhật 15/12/2026:** báo cáo bao phủ **toàn bộ** 89 test hiện có, không chỉ 13 test của CT-01. Số liệu của đợt CT-01 (27 test) nằm ở mục 11. Ngày 16/12/2026 thêm 3 test cho R9 (lượt chờ quá ngày muốn khám).
+> **Cập nhật 15/12/2026:** báo cáo bao phủ **toàn bộ** 92 test hiện có, không chỉ 13 test của CT-01. Số liệu của đợt CT-01 (27 test) nằm ở mục 11. Ngày 16/12/2026 thêm 3 test cho R9 (lượt chờ quá ngày muốn khám) và 3 test cho Q18 (bác sĩ chỉ định đứng trước FIFO).
 
 ## 1. Mục tiêu bước
 
@@ -10,14 +10,14 @@ Kiểm chứng **hành vi** của chức năng theo AC/BR (không kiểm tra chi
 
 - Ba file test, cùng phong cách: gọi HTTP thật vào `app`, PostgreSQL thật, reset dữ liệu trước mỗi test bằng `migrateAndSeed({ reset: true })`.
   - `tests/api.test.js`: 14 test chức năng gốc, không bị sửa.
-  - `tests/matching.test.js`: 44 test ghép nối, trạng thái slot, chấp nhận/từ chối, quá hạn, bác sĩ bận, đệm 30 phút, chấp nhận hộ, `desiredDate`, đóng lượt quá ngày (R9).
+  - `tests/matching.test.js`: 47 test ghép nối, trạng thái slot, chấp nhận/từ chối, quá hạn, bác sĩ bận, đệm 30 phút, chấp nhận hộ, `desiredDate`, đóng lượt quá ngày (R9), thứ tự khớp bác sĩ trước FIFO (Q18).
   - `tests/waitlist.test.js`: 31 test đăng ký, hủy, xem danh sách, phân quyền, đầu vào.
 - **Không mock** dependency nào: hành vi cần chứng minh (BR-WL-01, BR-WL-05, tranh chấp khi chấp nhận) nằm ở ràng buộc DB và transaction, mock repository làm mất ý nghĩa test.
 - Một số assertion đọc trực tiếp bảng `waiting_list` hoặc `slots` qua `pool` để xác minh trạng thái dữ liệu; một số test dựng trạng thái bằng SQL (slot trống "không qua luồng ghép", lượt `expired`) vì API đóng lượt hoặc tạo trạng thái đó không tồn tại.
 - Thời gian được dựng bằng cách dời giờ slot (`moveSlotToMinutesFromNow`) thay vì giả lập đồng hồ.
 - Các file chạy tuần tự (`--test-concurrency=1`) vì cùng dùng một DB.
 
-**Tổng kết: 89 tests · 89 pass · 0 fail.**
+**Tổng kết: 92 tests · 92 pass · 0 fail.**
 
 ## 3. Các scenario đã kiểm thử
 
@@ -42,7 +42,7 @@ Tên test là mô tả scenario; cột "Phạm vi" là mã AC/BR/task mà test k
 | 13 | concurrent booking of the same slot produces exactly one success | Chức năng gốc |
 | 14 | staff can update slot status | Chức năng gốc |
 
-### 3.2. `tests/matching.test.js` (#15–#58)
+### 3.2. `tests/matching.test.js` (#15–#61)
 
 | # | Scenario | Phạm vi |
 | --- | --- | --- |
@@ -90,95 +90,100 @@ Tên test là mô tả scenario; cột "Phạm vi" là mã AC/BR/task mà test k
 | 56 | R9: lượt 'waiting' đã qua ngày muốn khám được đóng 'expired'; lượt hôm nay và lượt cũ không ngày thì giữ | R9 |
 | 57 | R9: sau khi lượt quá ngày bị đóng, bệnh nhân đăng ký lại được chuyên khoa đó | R9 |
 | 58 | R9: đề xuất đang mở ('notified') không bị đóng dù ngày muốn khám đã qua | R9 |
+| 59 | BR-WL-03: cùng mức ưu tiên, người chỉ định đúng bác sĩ của slot được chọn trước dù đăng ký sau | BR-WL-03 |
+| 60 | BR-WL-03: urgent vẫn đứng trước người chỉ định đúng bác sĩ | BR-WL-03 |
+| 61 | BR-WL-03: slot của bác sĩ khác thì người chỉ định bác sĩ 1 không đủ điều kiện, người chờ bác sĩ bất kỳ được chọn | BR-WL-03 |
 
-### 3.3. `tests/waitlist.test.js` (#59–#89)
+### 3.3. `tests/waitlist.test.js` (#62–#92)
 
 | # | Scenario | Phạm vi |
 | --- | --- | --- |
-| 59 | AC-01.1: bệnh nhân đăng ký chờ chuyên khoa với bất kỳ bác sĩ nào | AC-01.1 |
-| 60 | BR-WL-02: không gửi anyDoctor thì mặc định chấp nhận bất kỳ bác sĩ nào | BR-WL-02 |
-| 61 | AC-01.2: bệnh nhân chỉ định đúng một bác sĩ (anyDoctor = false) | AC-01.2 |
-| 62 | AC-01.2: chỉ định bác sĩ nhưng thiếu doctorId thì bị từ chối | AC-01.2 |
-| 63 | AC-01.2: bác sĩ không thuộc chuyên khoa đã chọn thì bị từ chối | AC-01.2 |
-| 64 | AC-01.3: đăng ký lần hai cùng chuyên khoa trả ALREADY_IN_WAITING_LIST | AC-01.3 |
-| 65 | AC-01.3 (đồng thời): 5 yêu cầu cùng lúc chỉ tạo đúng 1 lượt chờ hoạt động | AC-01.3 (đồng thời) |
-| 66 | BR-WL-01: cùng bệnh nhân được chờ ở chuyên khoa khác | BR-WL-01 |
-| 67 | BR-WL-01: bệnh nhân khác vẫn đăng ký được cùng chuyên khoa | BR-WL-01 |
-| 68 | BR-WL-01: lượt chờ đã đóng không chặn đăng ký mới cùng chuyên khoa | BR-WL-01 |
-| 69 | AC-01.7: bệnh nhân tự gửi priority urgent bị từ chối 403, không tạo lượt chờ | AC-01.7 |
-| 70 | AC-01.7: bệnh nhân gửi priority normal hoặc không gửi thì vẫn được; giá trị lạ bị 400 | AC-01.7 |
-| 71 | BR-WL-12: còn slot trống đúng ngày thì từ chối đăng ký chờ (cả bệnh nhân và nhân viên) | BR-WL-12 |
-| 72 | BR-WL-12: slot ở ngày khác, của bác sĩ khác khi chỉ định bác sĩ, hoặc đã trống nhưng bị chặn thì không cản đăng ký | BR-WL-12 |
-| 73 | Đầu vào: thiếu specializationId hoặc chuyên khoa không tồn tại | Đầu vào |
-| 74 | T039: desiredDate bắt buộc, đúng định dạng và không ở quá khứ | T039 |
-| 75 | T039: desiredDate được lưu và trả về; staff đăng ký hộ cũng phải có | T039 |
-| 76 | Phân quyền: thiếu tài khoản demo bị 401 | Phân quyền |
-| 77 | AC-01.1: phản hồi kèm thông báo 'Đã đăng ký danh sách chờ thành công' và lưu người tạo | AC-01.1 |
-| 78 | AC-01.4: staff đăng ký hộ bệnh nhân với priority urgent, lưu mã nhân viên tạo | AC-01.4 |
-| 79 | AC-01.4: staff không gửi priority thì mặc định normal | AC-01.4 |
-| 80 | AC-01.4: staff thiếu patientId, bệnh nhân không tồn tại hoặc priority sai bị từ chối | AC-01.4 |
-| 81 | AC-01.4 + BR-WL-01: staff đăng ký hộ vẫn bị chặn nếu bệnh nhân đã có lượt chờ hoạt động | AC-01.4 + BR-WL-01 |
-| 82 | SEC 1.2: bệnh nhân gửi patientId của người khác vẫn chỉ đăng ký cho chính mình | SEC 1.2 |
-| 83 | CT-03: bệnh nhân chỉ thấy lượt chờ của chính mình | CT-03 |
-| 84 | AC-01.5: bệnh nhân hủy lượt chờ của mình -> cancelled và được đăng ký lại | AC-01.5 |
-| 85 | BR-WL-07: bệnh nhân không hủy được lượt chờ của người khác (404, không lộ dữ liệu) | BR-WL-07 |
-| 86 | BR-WL-07: staff hủy hộ lượt chờ của bất kỳ bệnh nhân nào | BR-WL-07 |
-| 87 | BR-WL-07: hủy lượt đã đóng trả 409 WAITING_LIST_NOT_ACTIVE; id không tồn tại trả 404 | BR-WL-07 |
-| 88 | BR-WL-07: hủy lượt đang notified cũng được (đóng lượt chờ) | BR-WL-07 |
-| 89 | CT-10: staff xem danh sách chờ theo chuyên khoa, urgent trước rồi FIFO | CT-10 |
+| 62 | AC-01.1: bệnh nhân đăng ký chờ chuyên khoa với bất kỳ bác sĩ nào | AC-01.1 |
+| 63 | BR-WL-02: không gửi anyDoctor thì mặc định chấp nhận bất kỳ bác sĩ nào | BR-WL-02 |
+| 64 | AC-01.2: bệnh nhân chỉ định đúng một bác sĩ (anyDoctor = false) | AC-01.2 |
+| 65 | AC-01.2: chỉ định bác sĩ nhưng thiếu doctorId thì bị từ chối | AC-01.2 |
+| 66 | AC-01.2: bác sĩ không thuộc chuyên khoa đã chọn thì bị từ chối | AC-01.2 |
+| 67 | AC-01.3: đăng ký lần hai cùng chuyên khoa trả ALREADY_IN_WAITING_LIST | AC-01.3 |
+| 68 | AC-01.3 (đồng thời): 5 yêu cầu cùng lúc chỉ tạo đúng 1 lượt chờ hoạt động | AC-01.3 (đồng thời) |
+| 69 | BR-WL-01: cùng bệnh nhân được chờ ở chuyên khoa khác | BR-WL-01 |
+| 70 | BR-WL-01: bệnh nhân khác vẫn đăng ký được cùng chuyên khoa | BR-WL-01 |
+| 71 | BR-WL-01: lượt chờ đã đóng không chặn đăng ký mới cùng chuyên khoa | BR-WL-01 |
+| 72 | AC-01.7: bệnh nhân tự gửi priority urgent bị từ chối 403, không tạo lượt chờ | AC-01.7 |
+| 73 | AC-01.7: bệnh nhân gửi priority normal hoặc không gửi thì vẫn được; giá trị lạ bị 400 | AC-01.7 |
+| 74 | BR-WL-12: còn slot trống đúng ngày thì từ chối đăng ký chờ (cả bệnh nhân và nhân viên) | BR-WL-12 |
+| 75 | BR-WL-12: slot ở ngày khác, của bác sĩ khác khi chỉ định bác sĩ, hoặc đã trống nhưng bị chặn thì không cản đăng ký | BR-WL-12 |
+| 76 | Đầu vào: thiếu specializationId hoặc chuyên khoa không tồn tại | Đầu vào |
+| 77 | T039: desiredDate bắt buộc, đúng định dạng và không ở quá khứ | T039 |
+| 78 | T039: desiredDate được lưu và trả về; staff đăng ký hộ cũng phải có | T039 |
+| 79 | Phân quyền: thiếu tài khoản demo bị 401 | Phân quyền |
+| 80 | AC-01.1: phản hồi kèm thông báo 'Đã đăng ký danh sách chờ thành công' và lưu người tạo | AC-01.1 |
+| 81 | AC-01.4: staff đăng ký hộ bệnh nhân với priority urgent, lưu mã nhân viên tạo | AC-01.4 |
+| 82 | AC-01.4: staff không gửi priority thì mặc định normal | AC-01.4 |
+| 83 | AC-01.4: staff thiếu patientId, bệnh nhân không tồn tại hoặc priority sai bị từ chối | AC-01.4 |
+| 84 | AC-01.4 + BR-WL-01: staff đăng ký hộ vẫn bị chặn nếu bệnh nhân đã có lượt chờ hoạt động | AC-01.4 + BR-WL-01 |
+| 85 | SEC 1.2: bệnh nhân gửi patientId của người khác vẫn chỉ đăng ký cho chính mình | SEC 1.2 |
+| 86 | CT-03: bệnh nhân chỉ thấy lượt chờ của chính mình | CT-03 |
+| 87 | AC-01.5: bệnh nhân hủy lượt chờ của mình -> cancelled và được đăng ký lại | AC-01.5 |
+| 88 | BR-WL-07: bệnh nhân không hủy được lượt chờ của người khác (404, không lộ dữ liệu) | BR-WL-07 |
+| 89 | BR-WL-07: staff hủy hộ lượt chờ của bất kỳ bệnh nhân nào | BR-WL-07 |
+| 90 | BR-WL-07: hủy lượt đã đóng trả 409 WAITING_LIST_NOT_ACTIVE; id không tồn tại trả 404 | BR-WL-07 |
+| 91 | BR-WL-07: hủy lượt đang notified cũng được (đóng lượt chờ) | BR-WL-07 |
+| 92 | CT-10: staff xem danh sách chờ theo chuyên khoa, urgent trước rồi FIFO | CT-10 |
 
 ## 4. Bao phủ AC / BR
 
 | AC / BR | Test | Ghi chú |
 | --- | --- | --- |
-| AC-01.1 | #59, #77 | |
-| AC-01.2 | #61, #62, #63 | |
-| AC-01.3 | #64, #65 | Có test đồng thời 5 yêu cầu |
-| AC-01.4 | #78 → #81 | Chỉ qua API; form giao diện chưa có test tự động |
-| AC-01.5 | #84 | |
-| AC-01.6 (week4) | #23, #54, #71, #72 | |
-| AC-01.7 (week4) | #69, #70 | |
+| AC-01.1 | #62, #80 | |
+| AC-01.2 | #64, #65, #66 | |
+| AC-01.3 | #67, #68 | Có test đồng thời 5 yêu cầu |
+| AC-01.4 | #81 → #84 | Chỉ qua API; form giao diện chưa có test tự động |
+| AC-01.5 | #87 | |
+| AC-01.6 (week4) | #23, #54, #74, #75 | |
+| AC-01.7 (week4) | #72, #73 | |
 | AC-02.1 → AC-02.4 | #15, #16, #17, #18 | |
 | AC-03.1 | #32, #33 | Có test đồng thời |
 | AC-03.2 | #37, #38 | |
 | AC-03.3 | #40, #41 | Quét quá hạn gọi trực tiếp, không chờ 60 giây |
 | AC-03.4 | #42, #43, #44 | |
 | AC-03.5 | #34, #35 | |
-| BR-WL-01 | #64 → #68, #81 | |
-| BR-WL-02 | #19, #24, #60 → #63 | |
-| BR-WL-03 | #15, #16, #25, #43 | |
+| BR-WL-01 | #67 → #71, #84 | |
+| BR-WL-02 | #19, #24, #63 → #66 | |
+| BR-WL-03 | #15, #16, #25, #43, #59, #60, #61 | Q18: đích danh bác sĩ đứng trước FIFO; `urgent` vẫn đứng trước |
 | BR-WL-04 | #17 | |
 | BR-WL-05 | #22, #26, #28 | |
 | BR-WL-06 | #37, #38, #40, #41 | |
-| BR-WL-07 | #39, #84 → #88 | |
+| BR-WL-07 | #39, #87 → #91 | |
 | BR-WL-08 | #42, #43 | |
 | BR-WL-09 | #45, #46, #47 | |
 | BR-WL-10 | #48 → #51 | |
-| BR-WL-11 | #52 → #55, #74, #75 | |
-| BR-WL-12 | #23, #54, #71, #72 | |
-| BR-WL-13 | #69, #70 | |
+| BR-WL-11 | #52 → #55, #77, #78 | |
+| BR-WL-12 | #23, #54, #74, #75 | |
+| BR-WL-13 | #72, #73 | |
 | T035 | #29, #30, #31 | |
 | R9 (review) | #56, #57, #58 | Lượt quá ngày bị đóng; đăng ký lại được; đề xuất đang mở không bị đóng |
-| SEC (quyền, sở hữu) | #36, #82, #85, #76 | |
+| SEC (quyền, sở hữu) | #36, #85, #88, #79 | |
 
 ## 5. Kết quả chạy thật
 
 Lần chạy ngày 16/12/2026 trên `postgres:16-alpine` (container tạm, cổng riêng, database trống):
 
 ```text
-ℹ tests 89
+ℹ tests 92
 ℹ suites 0
-ℹ pass 89
+ℹ pass 92
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 13690.7623
+ℹ duration_ms 12456.2841
 ```
 
 `npm run lint` (`eslint .`): exit code 0, không có lỗi.
 
-Lưu ý: đợt 77 → 86 test (15/12/2026) chạy trên PostgreSQL 18 vì Docker lúc đó lỗi; lần chạy 89 test này đã chạy trên bản 16 của dự án nên điều đó không còn là hạn chế.
+Kiểm tra đột biến (mutation check): đặt lại thứ tự cũ (FIFO trước bác sĩ) thì test "người chỉ định đúng bác sĩ được chọn trước dù đăng ký sau" (#59) thất bại, hai test còn lại vẫn đạt; trả lại thứ tự mới thì cả ba đạt.
+
+Lưu ý: đợt 77 → 86 test (15/12/2026) chạy trên PostgreSQL 18 vì Docker lúc đó lỗi; từ lần chạy 89 test trở đi đều chạy trên bản 16 của dự án.
 
 ## 6. Dependency được mock
 
@@ -229,5 +234,6 @@ Quyết định của Human: ☐ Chấp nhận ☐ Điều chỉnh ☐ Từ ch�
 | Sau T039 | 83 | `desiredDate` |
 | Sau T040 | 86 | Từ chối khi còn slot, `403` với `urgent` |
 | Sau R9 (16/12/2026) | 89 | Đóng lượt chờ quá ngày muốn khám |
+| Sau Q18 (16/12/2026) | 92 | Bác sĩ chỉ định đứng trước FIFO |
 
-Thay đổi đáng chú ý so với đợt CT-01: test "SEC 1.2: ép `urgent` về `normal`" (#25 lúc đó) nay là hai test #69, #70 với kết quả `403 URGENT_NOT_ALLOWED` theo AC-01.7; 13 test của CT-01 hiện nằm ở #59 → #69, #73 và #76.
+Thay đổi đáng chú ý so với đợt CT-01: test "SEC 1.2: ép `urgent` về `normal`" (#25 lúc đó) nay là hai test #72, #73 với kết quả `403 URGENT_NOT_ALLOWED` theo AC-01.7; 13 test của CT-01 hiện nằm ở #62 → #72, #76 và #79.
