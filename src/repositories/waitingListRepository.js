@@ -102,7 +102,7 @@ async function markAccepted(client, id, acceptedBy) {
 // - Cùng chuyên khoa, đang 'waiting', chấp nhận bác sĩ bất kỳ hoặc đúng bác sĩ của slot,
 //   và slot đúng ngày bệnh nhân muốn khám (desired_date).
 // - Bỏ qua người có lịch booked/confirmed hoặc đề xuất đang mở trùng khung giờ (SCHEDULE_CONFLICT).
-// - Thứ tự: urgent trước -> FIFO created_at -> khớp đích danh bác sĩ.
+// - Thứ tự (Q18, 16/12/2026): urgent trước -> chỉ định đúng bác sĩ của slot -> FIFO created_at.
 // - SKIP LOCKED: hai slot ghép đồng thời không chọn trùng một người.
 async function findMatchCandidate(client, slot) {
   const result = await client.query(
@@ -134,8 +134,8 @@ async function findMatchCandidate(client, slot) {
        )
      order by
        (w.priority = 'urgent') desc,
-       w.created_at asc,
        (w.doctor_id is not distinct from $2::int) desc,
+       w.created_at asc,
        w.id asc
      limit 1
      for update of w skip locked`,

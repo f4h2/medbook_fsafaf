@@ -50,7 +50,7 @@ Viết tắt nguồn: BP = `Step4-ArchitectureBlueprint.md`, IA = `Step1-ImpactA
 | --- | --- | --- | --- |
 | BR-WL-01 | Tối đa 1 lượt `waiting`/`notified` mỗi (bệnh nhân, chuyên khoa); partial unique index là lớp phòng thủ cuối | DB index + Service | `BusinessRules.md`, constitution V |
 | BR-WL-02 | Mặc định `any_doctor = true`; `false` khi chỉ định bác sĩ | Service | Q4, Q11 |
-| BR-WL-03, 04 | Ưu tiên `urgent` → FIFO → khớp bác sĩ; bỏ qua người trùng lịch | Repository (`findMatchCandidate`) | |
+| BR-WL-03, 04 | Ưu tiên `urgent` → khớp bác sĩ chỉ định → FIFO; bỏ qua người trùng lịch | Repository (`findMatchCandidate`) | |
 | BR-WL-05, 06 | Tạm giữ 15 phút; từ chối/quá hạn thì nhả slot cho người kế tiếp | Domain, Service, Worker | |
 | BR-WL-07, 08 | Phân quyền hủy; hoàn trả `urgent` khi bác sĩ bận | Service | |
 | BR-WL-09 → 11 | Đệm 30 phút; staff chấp nhận hộ; `desiredDate` | Domain, Service | Q9, Q10, Q15 |

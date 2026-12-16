@@ -2,7 +2,7 @@
 
 **Nguồn Acceptance Criteria:** `AcceptanceCriteria.md` trong thư mục này, do Phạm Đàm Quân soạn (repo gốc `ZeroGxMax/it5433-vibe-coding`, thư mục `documents/week2/activity1/`).
 **Phạm vi hiện thực:** CT-01 → CT-11, đủ 14 AC (AC-01.1 → AC-03.5).
-**Kết quả chạy gần nhất (16/12/2026):** `npm test` cho **89 tests · 89 pass · 0 fail** (14 test cũ + 44 test trong `tests/matching.test.js` + 31 test trong `tests/waitlist.test.js`), chạy trên `postgres:16-alpine`.
+**Kết quả chạy gần nhất (16/12/2026):** `npm test` cho **92 tests · 92 pass · 0 fail** (14 test cũ + 47 test trong `tests/matching.test.js` + 31 test trong `tests/waitlist.test.js`), chạy trên `postgres:16-alpine`.
 
 ---
 
@@ -16,7 +16,7 @@
 **Quy ước mã:** `TC-<mã AC>-<số thứ tự>`, ví dụ `TC-01.1-01` là test case số 1 của AC-01.1.
 **Mọi request đăng ký** trong các bảng dưới mặc định kèm `desiredDate` hợp lệ (ngày của slot mẫu "ngày mai") và chuyên khoa không còn slot trống ngày đó (BR-WL-12, các test chặn hết slot trước); các trường hợp thiếu hoặc sai ngày ở TC-11-01.
 
-**Cột "Test tự động":** số thứ tự test trong kết quả `npm test` ngày 16/12/2026. Thứ tự chạy: `api.test.js` #1–#14, `matching.test.js` #15–#58, `waitlist.test.js` #59–#89. (Các số #15–#27 trong `unit-test-report.md` là của lần chạy CT-01, nay là #59–#76.)
+**Cột "Test tự động":** số thứ tự test trong kết quả `npm test` ngày 16/12/2026. Thứ tự chạy: `api.test.js` #1–#14, `matching.test.js` #15–#61, `waitlist.test.js` #62–#92. (Các số #15–#27 trong `unit-test-report.md` là của lần chạy CT-01, nay là #62–#79.)
 
 ---
 
@@ -28,8 +28,8 @@
 
 | Mã | Mục tiêu | Tiền điều kiện | Dữ liệu / Bước thực hiện | Kết quả mong đợi | Test tự động | Kết quả |
 | --- | --- | --- | --- | --- | --- | --- |
-| TC-01.1-01 | Đăng ký thành công với bất kỳ bác sĩ | Bệnh nhân 1 đã đăng nhập, chưa có lượt chờ | `POST /api/waiting-list` với `{ specializationId: 1, anyDoctor: true }` | HTTP 201; `status = waiting`, `priority = normal`, `anyDoctor = true`, `doctorId = null`; `created_at` lệch so với hiện tại dưới 60 giây | #59 | ✅ Đạt |
-| TC-01.1-02 | Không gửi tùy chọn bác sĩ thì mặc định là bất kỳ bác sĩ (BR-WL-02) | Như trên | `{ specializationId: 1 }`, không có `anyDoctor` | HTTP 201; `anyDoctor = true` | #60 | ✅ Đạt |
+| TC-01.1-01 | Đăng ký thành công với bất kỳ bác sĩ | Bệnh nhân 1 đã đăng nhập, chưa có lượt chờ | `POST /api/waiting-list` với `{ specializationId: 1, anyDoctor: true }` | HTTP 201; `status = waiting`, `priority = normal`, `anyDoctor = true`, `doctorId = null`; `created_at` lệch so với hiện tại dưới 60 giây | #62 | ✅ Đạt |
+| TC-01.1-02 | Không gửi tùy chọn bác sĩ thì mặc định là bất kỳ bác sĩ (BR-WL-02) | Như trên | `{ specializationId: 1 }`, không có `anyDoctor` | HTTP 201; `anyDoctor = true` | #63 | ✅ Đạt |
 
 ### 2.2. AC-01.2 — Alternative: chỉ định đúng một bác sĩ
 
@@ -37,9 +37,9 @@
 
 | Mã | Mục tiêu | Tiền điều kiện | Dữ liệu / Bước thực hiện | Kết quả mong đợi | Test tự động | Kết quả |
 | --- | --- | --- | --- | --- | --- | --- |
-| TC-01.2-01 | Chỉ định bác sĩ hợp lệ | Bệnh nhân 1 chưa có lượt chờ | `{ specializationId: 1, doctorId: 1, anyDoctor: false }` | HTTP 201; `doctorId = 1`, `doctorName = "BS. Phạm Mạnh Hùng"`, `anyDoctor = false`, `status = waiting` | #61 | ✅ Đạt |
-| TC-01.2-02 | Chọn "chỉ bác sĩ này" nhưng không gửi bác sĩ | Như trên | `{ specializationId: 1, anyDoctor: false }` | HTTP 400, thông báo yêu cầu chọn bác sĩ; không tạo lượt chờ nào | #62 | ✅ Đạt |
-| TC-01.2-03 | Bác sĩ không thuộc chuyên khoa đã chọn | Như trên | `{ specializationId: 1, doctorId: 2, anyDoctor: false }` (bác sĩ 2 thuộc Da liễu) | HTTP 400, `"Bác sĩ không thuộc chuyên khoa đã chọn"` | #63 | ✅ Đạt |
+| TC-01.2-01 | Chỉ định bác sĩ hợp lệ | Bệnh nhân 1 chưa có lượt chờ | `{ specializationId: 1, doctorId: 1, anyDoctor: false }` | HTTP 201; `doctorId = 1`, `doctorName = "BS. Phạm Mạnh Hùng"`, `anyDoctor = false`, `status = waiting` | #64 | ✅ Đạt |
+| TC-01.2-02 | Chọn "chỉ bác sĩ này" nhưng không gửi bác sĩ | Như trên | `{ specializationId: 1, anyDoctor: false }` | HTTP 400, thông báo yêu cầu chọn bác sĩ; không tạo lượt chờ nào | #65 | ✅ Đạt |
+| TC-01.2-03 | Bác sĩ không thuộc chuyên khoa đã chọn | Như trên | `{ specializationId: 1, doctorId: 2, anyDoctor: false }` (bác sĩ 2 thuộc Da liễu) | HTTP 400, `"Bác sĩ không thuộc chuyên khoa đã chọn"` | #66 | ✅ Đạt |
 
 ### 2.3. AC-01.3 — Exception: chặn đăng ký trùng
 
@@ -47,11 +47,11 @@
 
 | Mã | Mục tiêu | Tiền điều kiện | Dữ liệu / Bước thực hiện | Kết quả mong đợi | Test tự động | Kết quả |
 | --- | --- | --- | --- | --- | --- | --- |
-| TC-01.3-01 | Đăng ký lần hai cùng chuyên khoa bị chặn | Bệnh nhân 1 đã có lượt chờ khoa Tim mạch | Gửi lần 2 `{ specializationId: 1, doctorId: 4, anyDoctor: false }` | HTTP 409; `code = ALREADY_IN_WAITING_LIST`; đúng thông báo của AC; vẫn chỉ có 1 lượt chờ hoạt động | #64 | ✅ Đạt |
-| TC-01.3-02 | **Đồng thời:** nhiều yêu cầu trùng gửi cùng lúc | Bệnh nhân 1 chưa có lượt chờ | Gửi song song 5 yêu cầu `{ specializationId: 1 }` | Đúng 1 yêu cầu HTTP 201, 4 yêu cầu HTTP 409 `ALREADY_IN_WAITING_LIST`; cơ sở dữ liệu còn đúng 1 lượt chờ hoạt động | #65 | ✅ Đạt |
-| TC-01.3-03 | Biên: cùng bệnh nhân, **khác chuyên khoa** thì vẫn được đăng ký | Bệnh nhân 1 chưa có lượt chờ | Đăng ký khoa 1, sau đó đăng ký khoa 2 | Cả hai HTTP 201 (giới hạn tính theo từng chuyên khoa) | #66 | ✅ Đạt |
-| TC-01.3-04 | Biên: **bệnh nhân khác**, cùng chuyên khoa thì vẫn được đăng ký | Hai bệnh nhân chưa có lượt chờ | Bệnh nhân 1 rồi bệnh nhân 2 cùng đăng ký khoa 1 | Cả hai HTTP 201 | #67 | ✅ Đạt |
-| TC-01.3-05 | Biên: lượt chờ **đã đóng** không chặn đăng ký mới | Bệnh nhân 1 có lượt chờ khoa 1 ở trạng thái `expired` (dựng bằng SQL để không phải đợi 15 phút) | Đăng ký lại khoa 1 | HTTP 201, tạo lượt chờ mới (id khác lượt cũ) | #68 | ✅ Đạt |
+| TC-01.3-01 | Đăng ký lần hai cùng chuyên khoa bị chặn | Bệnh nhân 1 đã có lượt chờ khoa Tim mạch | Gửi lần 2 `{ specializationId: 1, doctorId: 4, anyDoctor: false }` | HTTP 409; `code = ALREADY_IN_WAITING_LIST`; đúng thông báo của AC; vẫn chỉ có 1 lượt chờ hoạt động | #67 | ✅ Đạt |
+| TC-01.3-02 | **Đồng thời:** nhiều yêu cầu trùng gửi cùng lúc | Bệnh nhân 1 chưa có lượt chờ | Gửi song song 5 yêu cầu `{ specializationId: 1 }` | Đúng 1 yêu cầu HTTP 201, 4 yêu cầu HTTP 409 `ALREADY_IN_WAITING_LIST`; cơ sở dữ liệu còn đúng 1 lượt chờ hoạt động | #68 | ✅ Đạt |
+| TC-01.3-03 | Biên: cùng bệnh nhân, **khác chuyên khoa** thì vẫn được đăng ký | Bệnh nhân 1 chưa có lượt chờ | Đăng ký khoa 1, sau đó đăng ký khoa 2 | Cả hai HTTP 201 (giới hạn tính theo từng chuyên khoa) | #69 | ✅ Đạt |
+| TC-01.3-04 | Biên: **bệnh nhân khác**, cùng chuyên khoa thì vẫn được đăng ký | Hai bệnh nhân chưa có lượt chờ | Bệnh nhân 1 rồi bệnh nhân 2 cùng đăng ký khoa 1 | Cả hai HTTP 201 | #70 | ✅ Đạt |
+| TC-01.3-05 | Biên: lượt chờ **đã đóng** không chặn đăng ký mới | Bệnh nhân 1 có lượt chờ khoa 1 ở trạng thái `expired` (dựng bằng SQL để không phải đợi 15 phút) | Đăng ký lại khoa 1 | HTTP 201, tạo lượt chờ mới (id khác lượt cũ) | #71 | ✅ Đạt |
 
 ### 2.4. Test case bổ sung từ Business Rules và yêu cầu bảo mật (không trực tiếp từ AC)
 
@@ -59,9 +59,9 @@ Các test case này không có AC riêng nhưng bảo vệ những điều kiệ
 
 | Mã | Căn cứ | Mục tiêu | Dữ liệu / Bước thực hiện | Kết quả mong đợi | Test tự động | Kết quả |
 | --- | --- | --- | --- | --- | --- | --- |
-| TC-SEC-01 | AC-01.7 + Security Review rủi ro 1.2 | Bệnh nhân không tự nâng mình lên ca khẩn cấp | `{ specializationId: 1, priority: "urgent" }` | HTTP 403 `URGENT_NOT_ALLOWED`, không tạo lượt chờ; gửi `normal` hoặc bỏ trống vẫn 201, giá trị lạ 400 | #69, #70 | ✅ Đạt |
-| TC-IN-01 | Ràng buộc đầu vào | Thiếu chuyên khoa hoặc chuyên khoa không tồn tại | `{}` và `{ specializationId: 999 }` | HTTP 400 `"Thiếu specializationId"`; HTTP 404 `"Không tìm thấy chuyên khoa"` | #73 | ✅ Đạt |
-| TC-AUTH-01 | AC-01.1 ("bệnh nhân đã đăng nhập") | Chưa đăng nhập hoặc sai vai trò | Không gửi tài khoản demo; bệnh nhân gọi API của nhân viên; nhân viên gọi API của bệnh nhân | HTTP 401; HTTP 403 (từ CT-02, nhân viên được phép đăng ký hộ nên `POST /api/waiting-list` không còn trả 403) | #76, #83, #89, #36 | ✅ Đạt |
+| TC-SEC-01 | AC-01.7 + Security Review rủi ro 1.2 | Bệnh nhân không tự nâng mình lên ca khẩn cấp | `{ specializationId: 1, priority: "urgent" }` | HTTP 403 `URGENT_NOT_ALLOWED`, không tạo lượt chờ; gửi `normal` hoặc bỏ trống vẫn 201, giá trị lạ 400 | #72, #73 | ✅ Đạt |
+| TC-IN-01 | Ràng buộc đầu vào | Thiếu chuyên khoa hoặc chuyên khoa không tồn tại | `{}` và `{ specializationId: 999 }` | HTTP 400 `"Thiếu specializationId"`; HTTP 404 `"Không tìm thấy chuyên khoa"` | #76 | ✅ Đạt |
+| TC-AUTH-01 | AC-01.1 ("bệnh nhân đã đăng nhập") | Chưa đăng nhập hoặc sai vai trò | Không gửi tài khoản demo; bệnh nhân gọi API của nhân viên; nhân viên gọi API của bệnh nhân | HTTP 401; HTTP 403 (từ CT-02, nhân viên được phép đăng ký hộ nên `POST /api/waiting-list` không còn trả 403) | #79, #86, #92, #36 | ✅ Đạt |
 
 ### 2.5. Điểm lệch giữa AC và hiện thực
 
@@ -78,14 +78,15 @@ Các test case này không có AC riêng nhưng bảo vệ những điều kiệ
 
 | Mã | AC | Task | Tiền điều kiện | Bước thực hiện | Kết quả mong đợi | Test tự động | Kết quả |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| TC-01.4-01 | AC-01.4 Nhân viên đăng ký hộ ca khẩn cấp | CT-02 | Nhân viên đăng nhập; có bệnh nhân cần khám gấp | Nhân viên đăng ký chờ thay bệnh nhân với `priority = urgent` | Lượt chờ có `priority = urgent`, lưu mã nhân viên tạo, đứng nhóm ưu tiên cao nhất (BR-WL-03) | #78, #79, #89 | ✅ Đạt |
-| TC-01.4-02 | AC-01.4 (bảo vệ) | CT-02 | Bệnh nhân đăng nhập | Bệnh nhân gửi `patientId` của người khác | `patientId` bị bỏ qua, chỉ đăng ký cho chính mình (thiết kế ban đầu là trả 403) | #82 | ✅ Đạt |
-| TC-01.4-03 | AC-01.4 (đầu vào) | CT-02 | Nhân viên đăng nhập | Thiếu `patientId`; bệnh nhân không tồn tại; `priority` sai; bệnh nhân đã có lượt hoạt động | HTTP 400; 404; 400; 409 `ALREADY_IN_WAITING_LIST` | #80, #81 | ✅ Đạt |
-| TC-01.5-01 | AC-01.5 Bệnh nhân hủy lượt chờ | CT-04 | Bệnh nhân có lượt chờ `waiting` | Bệnh nhân hủy lượt chờ của mình | `status = cancelled`; báo hủy thành công; đăng ký lại được (BR-WL-07) | #84 | ✅ Đạt |
-| TC-01.5-02 | AC-01.5 (quyền sở hữu) | CT-04 | Bệnh nhân 2 có lượt chờ | Bệnh nhân 1 hủy lượt chờ của bệnh nhân 2; nhân viên hủy hộ | Bệnh nhân 1 nhận HTTP 404, lượt chờ giữ nguyên; nhân viên hủy được (BR-WL-07) | #85, #86 | ✅ Đạt |
-| TC-01.5-03 | AC-01.5 (trạng thái) | CT-04 | Lượt đã đóng; lượt đang `notified` | Hủy lượt | Lượt đã đóng: HTTP 409 `WAITING_LIST_NOT_ACTIVE`; lượt `notified`: hủy được, slot chuyển cho người kế tiếp | #87, #88, #39 | ✅ Đạt |
+| TC-01.4-01 | AC-01.4 Nhân viên đăng ký hộ ca khẩn cấp | CT-02 | Nhân viên đăng nhập; có bệnh nhân cần khám gấp | Nhân viên đăng ký chờ thay bệnh nhân với `priority = urgent` | Lượt chờ có `priority = urgent`, lưu mã nhân viên tạo, đứng nhóm ưu tiên cao nhất (BR-WL-03) | #81, #82, #92 | ✅ Đạt |
+| TC-01.4-02 | AC-01.4 (bảo vệ) | CT-02 | Bệnh nhân đăng nhập | Bệnh nhân gửi `patientId` của người khác | `patientId` bị bỏ qua, chỉ đăng ký cho chính mình (thiết kế ban đầu là trả 403) | #85 | ✅ Đạt |
+| TC-01.4-03 | AC-01.4 (đầu vào) | CT-02 | Nhân viên đăng nhập | Thiếu `patientId`; bệnh nhân không tồn tại; `priority` sai; bệnh nhân đã có lượt hoạt động | HTTP 400; 404; 400; 409 `ALREADY_IN_WAITING_LIST` | #83, #84 | ✅ Đạt |
+| TC-01.5-01 | AC-01.5 Bệnh nhân hủy lượt chờ | CT-04 | Bệnh nhân có lượt chờ `waiting` | Bệnh nhân hủy lượt chờ của mình | `status = cancelled`; báo hủy thành công; đăng ký lại được (BR-WL-07) | #87 | ✅ Đạt |
+| TC-01.5-02 | AC-01.5 (quyền sở hữu) | CT-04 | Bệnh nhân 2 có lượt chờ | Bệnh nhân 1 hủy lượt chờ của bệnh nhân 2; nhân viên hủy hộ | Bệnh nhân 1 nhận HTTP 404, lượt chờ giữ nguyên; nhân viên hủy được (BR-WL-07) | #88, #89 | ✅ Đạt |
+| TC-01.5-03 | AC-01.5 (trạng thái) | CT-04 | Lượt đã đóng; lượt đang `notified` | Hủy lượt | Lượt đã đóng: HTTP 409 `WAITING_LIST_NOT_ACTIVE`; lượt `notified`: hủy được, slot chuyển cho người kế tiếp | #90, #91, #39 | ✅ Đạt |
 | TC-02.1-01 | AC-02.1 Ưu tiên `urgent` trước `normal` | CT-06 | Slot Tim mạch vừa trống; một người `normal` chờ trước, một người `urgent` chờ sau | Hủy lịch hẹn để slot trống | Chọn người `urgent`; slot `reserved`; lượt chờ `notified`; `expires_at = now() + 15 phút` (BR-WL-03, BR-WL-05) | #15 | ✅ Đạt |
 | TC-02.2-01 | AC-02.2 Cùng mức ưu tiên thì đến trước được trước | CT-06 | Hai người cùng `normal` | Hủy lịch hẹn để slot trống | Chọn người đăng ký trước | #16 | ✅ Đạt |
+| TC-02.2-02 | BR-WL-03 (Q18) Đích danh bác sĩ đứng trước FIFO | CT-06 | Hai người cùng `normal`: một người chọn bác sĩ bất kỳ (đăng ký trước), một người chỉ định bác sĩ của slot (đăng ký sau); hoặc có thêm một ca `urgent`; hoặc slot thuộc bác sĩ khác | Hủy lịch hẹn để slot của bác sĩ đó trống | Người chỉ định đúng bác sĩ được chọn dù đăng ký sau; ca `urgent` vẫn được chọn trước; slot của bác sĩ khác thì chọn người chờ bác sĩ bất kỳ | #59, #60, #61 | ✅ Đạt |
 | TC-02.3-01 | AC-02.3 Bỏ qua bệnh nhân trùng lịch | CT-06 | Người đứng đầu đã có lịch khoa khác cùng giờ | Hủy lịch hẹn để slot trống | Bỏ qua người đó (giữ `waiting`), chọn người kế tiếp (BR-WL-04) | #17 | ✅ Đạt |
 | TC-02.4-01 | AC-02.4 Danh sách chờ rỗng | CT-06 | Slot trống, không ai chờ khoa đó | Hủy lịch hẹn để slot trống | Slot giữ `available`, ai cũng đặt được | #18 | ✅ Đạt |
 | TC-02.x-01 | AC-02.1 (nguồn slot) | CT-06 | Có người chờ | Nhân viên tạo slot mới hoặc mở lại slot; slot đã qua giờ | Slot mới/mở lại được ghép ngay; slot đã qua giờ không được ghép | #20, #21 | ✅ Đạt |
@@ -103,12 +104,12 @@ Các test case này không có AC riêng nhưng bảo vệ những điều kiệ
 | TC-10-01 | BR-WL-10 Nhân viên chấp nhận hộ | T036 | Đề xuất `notified`, còn hạn | Nhân viên chấp nhận; bệnh nhân tự chấp nhận | Lịch hẹn thuộc về bệnh nhân; `acceptedBy` là tài khoản đã bấm | #48, #49 | ✅ Đạt |
 | TC-10-02 | BR-WL-10 (trạng thái) | T036 | Lượt đang `waiting`; đề xuất đã hết hạn; lượt không tồn tại | Nhân viên chấp nhận | HTTP 409; 409 `OFFER_NOT_AVAILABLE`; 404 | #50 | ✅ Đạt |
 | TC-10-C | BR-WL-10 (đồng thời) | T036 | Đề xuất `notified`, còn hạn | Nhân viên và bệnh nhân cùng bấm chấp nhận | Một yêu cầu 200, một yêu cầu 409; chỉ 1 lịch hẹn | #51 | ✅ Đạt |
-| TC-11-01 | BR-WL-11 Ngày muốn khám (đầu vào) | T039 | Bệnh nhân hoặc nhân viên đăng nhập | Đăng ký thiếu `desiredDate`; sai định dạng (`15/12/2026`, `2026-02-30`, `mai`, số); ngày quá khứ; staff đăng ký hộ thiếu ngày | HTTP 400 với từng thông báo tương ứng; không tạo lượt chờ | #74, #75 | ✅ Đạt |
+| TC-11-01 | BR-WL-11 Ngày muốn khám (đầu vào) | T039 | Bệnh nhân hoặc nhân viên đăng nhập | Đăng ký thiếu `desiredDate`; sai định dạng (`15/12/2026`, `2026-02-30`, `mai`, số); ngày quá khứ; staff đăng ký hộ thiếu ngày | HTTP 400 với từng thông báo tương ứng; không tạo lượt chờ | #77, #78 | ✅ Đạt |
 | TC-11-02 | BR-WL-11 (ghép đúng ngày) | T039 | Hai người chờ cùng chuyên khoa: một người muốn ngày khác, một người đúng ngày slot | Slot trống (hủy lịch); đăng ký khi đã có slot trống; tiến trình quét | Chỉ người đúng ngày được đề xuất, kể cả khi đăng ký sau; người khác ngày vẫn `waiting` | #52 → #54 | ✅ Đạt |
 | TC-11-03 | BR-WL-11 (hoàn trả) | T039 | Lượt được đề xuất rồi slot bị chặn vì bác sĩ bận | Nhân viên chặn slot | Lượt về `waiting`, `urgent` và **giữ nguyên ngày muốn khám** | #55 | ✅ Đạt |
 | TC-11-04 | BR-WL-11 (lượt quá ngày, R9) | R9 | Lượt `waiting` có `desiredDate` đã qua; lượt hôm nay; lượt cũ không có ngày; lượt `notified` quá ngày | Tiến trình quét chạy | Chỉ lượt `waiting` quá ngày chuyển `expired` (và bệnh nhân đăng ký lại được chuyên khoa đó); lượt hôm nay, lượt cũ không ngày và đề xuất đang mở không bị đóng | #56, #57, #58 | ✅ Đạt |
-| TC-12-01 | BR-WL-12 Chỉ đăng ký chờ khi hết slot (AC-01.6) | T040 | Chuyên khoa còn slot `available` chưa qua giờ trong ngày muốn khám | Bệnh nhân hoặc nhân viên đăng ký chờ | HTTP 409 `SLOTS_AVAILABLE`, không tạo lượt chờ, slot vẫn `available`. Slot ngày khác, của bác sĩ khác khi chỉ định bác sĩ, hoặc đã bị chặn thì không cản đăng ký | #23, #54, #71, #72 | ✅ Đạt |
-| TC-13-01 | BR-WL-13 Bệnh nhân không tự gán `urgent` (AC-01.7) | T040 | Bệnh nhân đăng nhập | Gửi `priority: "urgent"`; gửi `normal` hoặc bỏ trống; gửi giá trị lạ | `urgent`: HTTP 403 `URGENT_NOT_ALLOWED`, không tạo lượt chờ; `normal`/bỏ trống: 201; giá trị lạ: 400 | #69, #70 | ✅ Đạt |
+| TC-12-01 | BR-WL-12 Chỉ đăng ký chờ khi hết slot (AC-01.6) | T040 | Chuyên khoa còn slot `available` chưa qua giờ trong ngày muốn khám | Bệnh nhân hoặc nhân viên đăng ký chờ | HTTP 409 `SLOTS_AVAILABLE`, không tạo lượt chờ, slot vẫn `available`. Slot ngày khác, của bác sĩ khác khi chỉ định bác sĩ, hoặc đã bị chặn thì không cản đăng ký | #23, #54, #74, #75 | ✅ Đạt |
+| TC-13-01 | BR-WL-13 Bệnh nhân không tự gán `urgent` (AC-01.7) | T040 | Bệnh nhân đăng nhập | Gửi `priority: "urgent"`; gửi `normal` hoặc bỏ trống; gửi giá trị lạ | `urgent`: HTTP 403 `URGENT_NOT_ALLOWED`, không tạo lượt chờ; `normal`/bỏ trống: 201; giá trị lạ: 400 | #72, #73 | ✅ Đạt |
 | TC-03.5-C | AC-03.5 (đồng thời) | CT-07, CT-08 | Đề xuất sắp hết hạn | Bệnh nhân chấp nhận đúng lúc tiến trình quét chạy | Chỉ một trong hai thắng; không vừa tạo lịch vừa nhả slot | — | ⬜ Chưa có test |
 
 Test bổ sung ngoài AC: #23 → #25 (BR-WL-12 từ chối khi còn slot; T031 chỉ định bác sĩ; quét lượt còn sót theo urgent → FIFO), #28 (khởi động lại không xóa slot đang giữ), #29 → #31 (chặn slot chồng giờ, T035).
@@ -146,7 +147,7 @@ DATABASE_URL=postgres://medbook:medbook@localhost:55440/medbook npm test
 docker stop medbook-testdb
 ```
 
-Kết quả mong đợi: `tests 89 · pass 89 · fail 0`. Nếu thấy lỗi `ECONNREFUSED`, nghĩa là cơ sở dữ liệu chưa chạy; đây không phải lỗi test.
+Kết quả mong đợi: `tests 92 · pass 92 · fail 0`. Nếu thấy lỗi `ECONNREFUSED`, nghĩa là cơ sở dữ liệu chưa chạy; đây không phải lỗi test.
 
 ---
 

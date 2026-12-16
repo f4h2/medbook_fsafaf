@@ -1,6 +1,6 @@
 # Bước 2 — AI-Assisted Coding: Coding Log cho toàn bộ chức năng Danh sách chờ (CT-01 → CT-11 và T031 → T040)
 
-> **Cập nhật 15/12/2026:** tài liệu mô tả **toàn bộ** phần đã hiện thực, không chỉ CT-01. Bản ghi riêng của đợt CT-01 (27 test) nằm ở mục 10 và 11. Số liệu hiện tại: 89 test, 89 pass.
+> **Cập nhật 15/12/2026:** tài liệu mô tả **toàn bộ** phần đã hiện thực, không chỉ CT-01. Bản ghi riêng của đợt CT-01 (27 test) nằm ở mục 10 và 11. Số liệu hiện tại: 92 test, 92 pass.
 
 ## 1. Mục tiêu bước
 
@@ -55,7 +55,7 @@ Hiện thực chức năng Dynamic Appointment Rescheduling & Waiting List Manag
 | Route | `waitingList.routes.js` | 6 endpoint (xem `api-specification.md`) |
 | Worker | `src/workers/timeoutSweeper.js` | Quét mỗi 60 giây, bỏ qua lượt quét chồng nhau |
 | Giao diện | `public/index.html`, `public/js/main.js`, `views/waitingList.js`, `views/staff.js` | Form và banner của bệnh nhân; danh sách chờ, "Nhận hộ", "Hủy hộ", form "Đăng ký hộ" của nhân viên |
-| Test | `tests/matching.test.js`, `tests/waitlist.test.js` (+ `api.test.js` gốc) | 89 test, xem `unit-test-report.md` |
+| Test | `tests/matching.test.js`, `tests/waitlist.test.js` (+ `api.test.js` gốc) | 92 test, xem `unit-test-report.md` |
 | Hạ tầng | `package.json` | Script `test` chạy tuần tự (`--test-concurrency=1`); không thêm dependency |
 | Tài liệu | `doc/data-model.md`, `doc/prod.md`, `doc/backend-flows.md`, `specs/001-waitlist/*` | Cập nhật theo mã nguồn (constitution VII) |
 
@@ -67,7 +67,7 @@ Hiện thực chức năng Dynamic Appointment Rescheduling & Waiting List Manag
 | --- | --- | --- |
 | BR-WL-01 | Không pre-check; `insert` trực tiếp, partial unique index `uq_patient_active_waiting` chặn trùng, kể cả khi gửi đồng thời; service bắt lỗi `23505` → `409 ALREADY_IN_WAITING_LIST` | `migrate.js`, `waitingListService.js` |
 | BR-WL-02 | `anyDoctor` mặc định `true`; `false` bắt buộc `doctorId` thuộc đúng chuyên khoa; `doctorId` gửi kèm `anyDoctor = true` bị bỏ qua (Q11) | `waitingListService.js` |
-| BR-WL-03 | Thứ tự `urgent` → FIFO (`created_at`) → khớp bác sĩ chỉ định | `findMatchCandidate` |
+| BR-WL-03 | Thứ tự `urgent` → khớp bác sĩ chỉ định → FIFO (`created_at`) (Q18, 16/12/2026) | `findMatchCandidate` |
 | BR-WL-04 | Bỏ qua người đã có lịch `booked`/`confirmed` hoặc đang có đề xuất trùng giờ | `findMatchCandidate`, `findAvailableForEntry` |
 | BR-WL-05 | Slot `reserved` 15 phút, `uq_waiting_reserved_slot`, không hiện công khai, không đặt trực tiếp được | `slotMatching.js`, `migrate.js`, `slotService.js` |
 | BR-WL-06 | Từ chối hoặc quá hạn: đóng lượt, nhả slot, ghép ngay cho người kế tiếp; sweeper thu hồi quá hạn | `declineOffer`, `expireOverdueOffers`, `timeoutSweeper.js` |
@@ -103,7 +103,7 @@ Các quyết định còn lại của nhóm ngày 15/12/2026: khoảng đệm 30
 
 ## 8. Kết quả chạy
 
-- `npm test` ngày 16/12/2026: **89 test, 89 pass, 0 fail** (14 gốc + 44 trong `tests/matching.test.js` + 31 trong `tests/waitlist.test.js`), chạy trên `postgres:16-alpine` (container tạm, cổng riêng).
+- `npm test` ngày 16/12/2026: **92 test, 92 pass, 0 fail** (14 gốc + 47 trong `tests/matching.test.js` + 31 trong `tests/waitlist.test.js`), chạy trên `postgres:16-alpine` (container tạm, cổng riêng).
 - `npm run lint`: không có lỗi.
 - `migrate()` chạy nhiều lần liên tiếp và `seed()` không reset đều idempotent.
 - Giao diện đã được kiểm tra thủ công trên trình duyệt cho nút "Nhận hộ" và form "Đăng ký hộ"; chưa có test tự động cho giao diện.
@@ -119,6 +119,7 @@ Các quyết định còn lại của nhóm ngày 15/12/2026: khoảng đệm 30
 | Sau T039 | 83 | `desiredDate` |
 | Sau T040 | 86 | Từ chối khi còn slot, `403` với `urgent` |
 | Sau R9 (16/12/2026) | 89 | Đóng lượt chờ quá ngày muốn khám |
+| Sau Q18 (16/12/2026) | 92 | Bác sĩ chỉ định đứng trước FIFO |
 
 ## 10. Prompt đã dùng (đợt đầu, cho CT-01)
 
